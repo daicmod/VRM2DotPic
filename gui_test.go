@@ -259,6 +259,13 @@ func testGUI(t *testing.T, w *window) {
 	if m.body["頭"] < 1.2 {
 		t.Error("体型", m.body)
 	}
+	r.typing("body 腕の長さ#", "10")
+	r.typing("body お腹#", "99")
+	if m.body["腕の長さ"] != 10 || m.body["お腹"] != 10 {
+		t.Error("範囲の外の数値", m.body)
+	}
+	r.shot("6_wide")
+	r.click("body zero")
 	r.click("heads 2.5")
 	if h, _ := m.proportion(); math.Abs(h-2.5) > .02 {
 		t.Error("頭身", h)

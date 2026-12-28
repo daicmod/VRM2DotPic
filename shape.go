@@ -14,6 +14,14 @@ type bodyParam struct {
 	lo, hi, plain float64 // plain は変更なしの値
 }
 
+// 数値で入力できる下限 (上限はどれも 10)
+func (p bodyParam) least() float64 {
+	if p.plain == 0 {
+		return p.lo // これ以上へこませると体の裏側へ抜ける
+	}
+	return .1
+}
+
 const (
 	groupBalance = "頭身・バランス"
 	groupFigure  = "体つき"
@@ -290,32 +298,39 @@ func (m *model) bulge(v vec3, chest, belly, seat float64) vec3 {
 	r := m.rig
 	hips, u := r.at[m.human["hips"]], r.unit
 	out := v
-	// a を中心に、c の周りを k 倍だけふくらませる。front は 1 = 前だけ、-1 = 後ろだけ
-	swell := func(a, c, radius vec3, k, front float64) {
-		d := v.sub(c)
-		q := 0.
-		for i := range d {
-			q += d[i] * d[i] / radius[i] / radius[i]
+	// a を中心に、c の周りをふくらませる。front は 1 = 前だけ、-1 = 後ろだけ。
+	// 一度に大きく動かすと面が裏返るので、1 を超える分は範囲を広げながら少しずつ重ねる
+	swell := func(a, c, radius vec3, amount, unit, front float64) {
+		p := v
+		for step := 0.; math.Abs(amount) > step; step++ {
+			k := math.Copysign(math.Min(1, math.Abs(amount)-step), amount) * unit
+			wide := 1 + .3*step
+			d := p.sub(a.add(c.sub(a).scale(wide)))
+			q := 0.
+			for i := range d {
+				q += d[i] * d[i] / radius[i] / radius[i] / wide / wide
+			}
+			if q < 1 {
+				f := (1 - q) * (1 - q) * smooth((p[1]-a[1])*front/(.12*u))
+				p = p.add(p.sub(a).scale(k * f))
+			}
 		}
-		if q < 1 {
-			f := (1 - q) * (1 - q) * smooth((v[1]-a[1])*front/(.12*u))
-			out = out.add(v.sub(a).scale(k * f))
-		}
+		out = out.add(p.sub(v))
 	}
 	if k := m.bodyValue("胸"); k != 0 && chest > 0 {
 		for _, c := range r.bust {
 			a := vec3{c[0], c[1] - .3*u, c[2]}
-			swell(a, vec3{c[0], c[1] - .05*u, c[2]}, vec3{.3 * u, .34 * u, .32 * u}, k*.5*smooth(chest*2), 1)
+			swell(a, vec3{c[0], c[1] - .05*u, c[2]}, vec3{.3 * u, .34 * u, .32 * u}, k, .5*smooth(chest*2), 1)
 		}
 	}
 	if k := m.bodyValue("お腹"); k != 0 && belly > 0 {
 		a := vec3{hips[0], hips[1] - .05*u, hips[2] + .2*u}
-		swell(a, a.add(vec3{0, .2 * u, 0}), vec3{.65 * u, .65 * u, .5 * u}, k*.7*smooth(belly*2), 1)
+		swell(a, a.add(vec3{0, .2 * u, 0}), vec3{.65 * u, .65 * u, .5 * u}, k, .7*smooth(belly*2), 1)
 	}
 	if k := m.bodyValue("お尻"); k != 0 && seat > 0 {
 		for _, x := range []float64{-1, 1} {
 			a := vec3{hips[0] + x*.16*u, hips[1], hips[2] - .14*u}
-			swell(a, a.sub(vec3{0, .2 * u, 0}), vec3{.36 * u, .42 * u, .4 * u}, k*.55*smooth(seat*2), -1)
+			swell(a, a.sub(vec3{0, .2 * u, 0}), vec3{.36 * u, .42 * u, .4 * u}, k, .55*smooth(seat*2), -1)
 		}
 	}
 	if k := m.bodyValue("ウエスト") - 1; k != 0 && belly > 0 {

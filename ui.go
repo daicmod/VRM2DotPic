@@ -676,6 +676,11 @@ func (u *ui) edit(id string, r rect, value, hint string, live bool) (string, boo
 
 // 名前・つまみ・数値の 1 行。変わったら true
 func (u *ui) slider(id, name string, v, lo, hi float64, digits int, enabled bool) (float64, bool) {
+	return u.wideSlider(id, name, v, lo, hi, lo, hi, digits, enabled)
+}
+
+// つまみは lo..hi、数値の入力は least..most まで受け付ける
+func (u *ui) wideSlider(id, name string, v, lo, hi, least, most float64, digits int, enabled bool) (float64, bool) {
 	r := u.row(24)
 	lab := r.cut(math.Round(math.Min(120*u.k, r.w*.32)))
 	num := rect{r.x + r.w - 58*u.k, r.y + u.k, 58 * u.k, r.h - 2*u.k}
@@ -713,7 +718,7 @@ func (u *ui) slider(id, name string, v, lo, hi float64, digits int, enabled bool
 		u.dot(x, y, size*u.k, cText)
 		if s, ok := u.edit(id+"#", num, strconv.FormatFloat(v, 'f', digits, 64), "", false); ok {
 			if n, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && n == n {
-				v = clamp(n, lo, hi)
+				v = clamp(n, least, most)
 			}
 		}
 	} else {

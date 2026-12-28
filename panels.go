@@ -291,7 +291,7 @@ func (a *app) bodyPanel(r rect) {
 			if p.group != g {
 				continue
 			}
-			if v, ok := u.slider("body "+p.name, p.name, m.bodyValue(p.name), p.lo, p.hi, 2, true); ok {
+			if v, ok := u.wideSlider("body "+p.name, p.name, m.bodyValue(p.name), p.lo, p.hi, p.least(), 10, 2, true); ok {
 				change("body "+p.name, map[string]float64{p.name: v})
 			}
 		}
@@ -305,6 +305,7 @@ func (a *app) bodyPanel(r rect) {
 		change("", v)
 	}
 	u.gap(4)
+	u.para("右の数値をクリックすると、つまみの範囲を超えて 10 まで入力できます。", cDim)
 	u.para("足元の高さは自動で合わせます。保存時に頂点と骨へ書き込むので、他のソフトでも同じ体型で開けます。服や揺れものも一緒に変わります。", cDim)
 }
 

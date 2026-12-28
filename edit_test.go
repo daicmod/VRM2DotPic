@@ -162,10 +162,10 @@ func TestBodyParams(t *testing.T) {
 		m := open(t, path)
 		plain := vertices(m)
 		for _, p := range bodyParams {
-			for _, v := range []float64{p.lo, p.hi} {
+			for _, v := range []float64{p.lo, p.hi, p.least(), 10} {
 				m.setBody(p.name, v)
 				x := vertices(m)
-				if d := apart(plain, x); !(d > .003 && d < 3) {
+				if d := apart(plain, x); !(d > .003 && d < 40) {
 					t.Error(p.name, v, "変化がおかしい", d)
 				}
 				if d := m.lowest() - m.floor; math.Abs(d) > 1e-6 {

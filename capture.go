@@ -128,10 +128,10 @@ func (v view) matrix(aspect float64) mat4 {
 		return [4]float64{a[0] * k, a[1] * k, a[2] * k, -a.dot(eye)*k + w}
 	}
 	if v.fov > 0 {
-		n, f := math.Max(dist*.05, .01), dist+20
+		n, f := math.Max(dist*.05, .01), dist+math.Max(20, v.height*8)
 		return mat4{row(right, dist/h/aspect, 0), row(up, dist/h, 0), row(back, -(f+n)/(f-n), -2*f*n/(f-n)), row(back, -1, 0)}
 	}
-	const n, f = -10., 30.
+	n, f := -math.Max(10, v.height*4), math.Max(30, v.height*12) // 巨大な体型でも切れないように
 	return mat4{row(right, 1/h/aspect, 0), row(up, 1/h, 0), row(back, -2/(f-n), -(f+n)/(f-n)), {0, 0, 0, 1}}
 }
 

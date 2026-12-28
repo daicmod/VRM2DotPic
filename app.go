@@ -487,7 +487,7 @@ func (a *app) mouse() {
 	near := func(q [2]float64) bool { return math.Hypot(q[0]-p[0], q[1]-p[1]) < 11*u.k }
 	if u.hot(a.screen) {
 		if in.wheel != 0 {
-			a.view.height = clamp(a.view.height*math.Pow(.9, in.wheel), .05, 20)
+			a.view.height = clamp(a.view.height*math.Pow(.9, in.wheel), .05, 200)
 		}
 		if in.pressed[0] || in.pressed[1] || in.pressed[2] {
 			a.drag, a.dragFrom, a.dragLast = "pan", p, p
