@@ -44,7 +44,9 @@ type app struct {
 	drag          string
 	dragFrom      [2]float64
 	dragLast      [2]float64
-	screen        rect // 3D 画面
+	grab          *grab // つかんでいる関節
+	fixed         bool  // 関節を動かしても、体のほかの部分を連動させない
+	screen        rect  // 3D 画面
 
 	tab      int
 	panelW   float64
@@ -98,7 +100,7 @@ func newApp(w *window) (*app, error) {
 func (a *app) guard(f func()) {
 	defer func() {
 		if e := recover(); e != nil {
-			a.u.active, a.u.focus, a.drag = "", "", ""
+			a.u.active, a.u.focus, a.drag, a.grab = "", "", "", nil
 			a.stopWalk()
 			a.w.later(func() { messageBox("エラー", fmt.Sprint("処理中に問題が起きました: ", e), 0x10) })
 		}
@@ -439,12 +441,13 @@ func (a *app) nextBone(i int) int {
 
 func (a *app) nodePos(i int) vec3 { return a.m.toZ.dir(a.m.world()[i].point(vec3{})) }
 
-// 選択中のボーンの先端 = 回すためのつまみ
+// 選択中のボーンの途中 = 回すためのつまみ。先端は次の関節と重なるので避ける
 func (a *app) handle() [2]float64 {
 	m := a.m
 	i := m.human[a.bone]
 	if c := a.nextBone(i); c >= 0 {
-		return a.toScreen(a.nodePos(c))
+		p := a.nodePos(i)
+		return a.toScreen(p.add(a.nodePos(c).sub(p).scale(.55)))
 	}
 	at, d, long := a.nodePos(i), vec3{}, .1
 	if a.bone == "head" { // 頭のてっぺんの向き
@@ -465,8 +468,9 @@ func (a *app) handle() [2]float64 {
 
 func (a *app) pickJoint(x, y float64) string {
 	best, name := 11*a.u.k, ""
+	at := a.joints()
 	for _, b := range a.bones {
-		if p, ok := a.joints()[b]; ok {
+		if p, ok := at[b]; ok {
 			if d := math.Hypot(p[0]-x, p[1]-y); d < best {
 				best, name = d, b
 			}
@@ -480,11 +484,11 @@ func (a *app) selectBone(b string) {
 	a.u.reveal("bones", a.boneListH(), slices.Index(a.bones, b))
 }
 
-// 左ドラッグ: 回転 / 右・中ドラッグ: 移動 / ホイール: 拡大。ポーズ編集中は関節の選択と回転
+// 左ドラッグ: 回転 / 右・中ドラッグ: 移動 / ホイール: 拡大。ポーズ編集中は関節の移動 (丸) と回転 (四角)
 func (a *app) mouse() {
 	u, in := a.u, &a.u.in
 	p := [2]float64{in.x, in.y}
-	near := func(q [2]float64) bool { return math.Hypot(q[0]-p[0], q[1]-p[1]) < 11*u.k }
+	away := func(q [2]float64) float64 { return math.Hypot(q[0]-p[0], q[1]-p[1]) }
 	if u.hot(a.screen) {
 		if in.wheel != 0 {
 			a.view.height = clamp(a.view.height*math.Pow(.9, in.wheel), .05, 200)
@@ -494,10 +498,11 @@ func (a *app) mouse() {
 			if in.pressed[0] {
 				a.drag = "orbit"
 				if a.editingBones() {
-					if near(a.handle()) {
+					b, h := a.pickJoint(p[0], p[1]), away(a.handle())
+					if h < 11*u.k && (b == "" || h < away(a.toScreen(a.m.posOf(b)))) {
 						a.drag = "press" // 動かすまでは回さない
-					} else if b := a.pickJoint(p[0], p[1]); b != "" {
-						a.drag = ""
+					} else if b != "" {
+						a.drag = "hold"
 						a.selectBone(b)
 					}
 				}
@@ -512,6 +517,13 @@ func (a *app) mouse() {
 		a.drag = "bone"
 		a.stopWalk()
 	}
+	if a.drag == "hold" && away(a.dragFrom) >= 3*u.k {
+		a.drag = "joint"
+		a.stopWalk()
+		a.edit("")
+		_, _, back := a.view.axes()
+		a.grab = newGrab(a.m, a.bone, !a.fixed, back)
+	}
 	if dx != 0 || dy != 0 {
 		switch a.drag {
 		case "orbit":
@@ -523,9 +535,11 @@ func (a *app) mouse() {
 			a.view.target = a.view.target.sub(right.scale(dx * k)).add(up.scale(dy * k))
 		case "bone":
 			a.turnBone(p, dx, in.shift)
+		case "joint":
+			a.grab.drag(a.grab.from.add(a.unproject(a.grab.from, p[0]-a.dragFrom[0], p[1]-a.dragFrom[1])))
 		}
 	}
-	if a.drag != "press" {
+	if a.drag != "press" && a.drag != "hold" {
 		a.dragLast = p
 	}
 	if !in.down[0] && !in.down[1] && !in.down[2] {
@@ -534,8 +548,20 @@ func (a *app) mouse() {
 				a.selectBone(b)
 			}
 		}
-		a.drag = ""
+		a.drag, a.grab = "", nil
 	}
+}
+
+// 画面上の動き (px) を、at と同じ奥行きでの移動量にする
+func (a *app) unproject(at vec3, dx, dy float64) vec3 {
+	v := a.camera()
+	right, up, back := v.axes()
+	k := v.height / a.screen.h
+	if v.fov > 0 {
+		dist := v.height / 2 / math.Tan(radians(v.fov)/2)
+		k *= math.Max(.05, 1-at.sub(v.target).dot(back)/dist)
+	}
+	return right.scale(dx * k).add(up.scale(-dy * k))
 }
 
 func (a *app) turnBone(p [2]float64, dx float64, twist bool) {
@@ -605,9 +631,16 @@ func (a *app) drawBones() {
 			u.segment(q[0], q[1], p[0], p[1], 1.5*u.k, 0x78C8FFAA)
 		}
 	}
+	over := ""
+	if u.hot(a.screen) && a.drag == "" {
+		over = a.pickJoint(u.in.x, u.in.y)
+	}
 	for _, b := range a.bones {
 		if p, ok := at[b]; ok {
 			r, c := 4*u.k, tone(0x78C8FFFF)
+			if b == over {
+				r, c = 6*u.k, 0xFFFFFFFF
+			}
 			if b == a.bone {
 				r, c = 6*u.k, 0xFFB03AFF
 			}
@@ -720,7 +753,7 @@ func (a *app) footer(r rect) {
 	u.box(r, cBack, 0, 0)
 	s, c := "左ドラッグ: 回転   右ドラッグ: 移動   ホイール: 拡大", cDim
 	if a.editingBones() {
-		s = "関節をクリックで選択、赤い四角をドラッグで回転 (Shift でひねり)"
+		s = "丸をドラッグ: 関節を動かす   赤い四角をドラッグ: 回転 (Shift でひねり)   何もない所をドラッグ: 視点"
 	}
 	if time.Now().Before(a.messageEnd) {
 		s, c = a.message, cText

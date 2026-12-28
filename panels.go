@@ -162,7 +162,7 @@ func (a *app) register(name string) {
 
 // ---- ポーズ ----
 
-func (a *app) boneListH() float64 { return math.Max(80*a.u.k, a.screen.h-330*a.u.k) - 6*a.u.k }
+func (a *app) boneListH() float64 { return math.Max(80*a.u.k, a.screen.h-358*a.u.k) - 6*a.u.k }
 
 func (a *app) posePanel(r rect) {
 	u, m := a.u, a.m
@@ -171,6 +171,10 @@ func (a *app) posePanel(r rect) {
 	u.at.y += q.h + 4*u.k
 	if i := u.list("bones", q, len(a.bones), slices.Index(a.bones, a.bone), func(i int, r rect) { u.label(r, boneLabel(a.bones[i]), cText) }); i >= 0 {
 		a.bone = a.bones[i]
+	}
+	link := !a.fixed
+	if u.check("link", u.row(24), "体を連動させる (足は地面に残し、届かない分は背骨と腰で補う)", &link) {
+		a.fixed = !link
 	}
 	node := m.human[a.bone]
 	e := m.relQ(node).euler()

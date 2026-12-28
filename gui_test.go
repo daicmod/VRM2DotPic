@@ -232,6 +232,52 @@ func testGUI(t *testing.T, w *window) {
 		t.Error("腕を下ろす")
 	}
 
+	// 関節をつかんで動かす。カーソルに付いてきて、1 回の取り消しで戻る
+	pull := func(b string, dx, dy float64) (from, to [2]float64) {
+		t.Helper()
+		from = a.joints()[b]
+		r.mouse(0, from[0], from[1], true)
+		if a.drag != "hold" || a.bone != b {
+			t.Fatal("関節をつかめない", a.drag, a.bone, b)
+		}
+		for k := 1.; k <= 5; k++ {
+			r.move(from[0]+dx*k/5, from[1]+dy*k/5)
+		}
+		to = a.joints()[b]
+		r.mouse(0, from[0]+dx, from[1]+dy, false)
+		r.shot("4_pull_" + b)
+		return
+	}
+	for _, ortho := range []bool{false, true} {
+		a.ortho = ortho
+		for _, x := range []struct {
+			bone   string
+			dx, dy float64
+		}{{"rightHand", 30, -150}, {"hips", 10, 60}, {"leftFoot", 60, -60}, {"head", 40, 20}} {
+			undos, was := len(a.undos), slices.Clone(m.q)
+			from, to := pull(x.bone, x.dx, x.dy)
+			if d := math.Hypot(to[0]-from[0]-x.dx, to[1]-from[1]-x.dy); d > 12 {
+				t.Errorf("%s がカーソルから %.0f px 離れた", x.bone, d)
+			}
+			if len(a.undos) != undos+1 || a.drag != "" || a.grab != nil {
+				t.Error("ドラッグの終わり", len(a.undos)-undos, a.drag)
+			}
+			r.click("undo")
+			if !slices.Equal(was, m.q) {
+				t.Error("元に戻らない", x.bone)
+			}
+		}
+	}
+	a.ortho = false
+	r.click("link")
+	spine := m.q[m.human["spine"]]
+	pull("rightHand", -200, -200)
+	if !a.fixed || m.q[m.human["spine"]] != spine {
+		t.Error("連動を切っても背骨が動く")
+	}
+	r.click("undo")
+	r.click("link")
+
 	// 歩行と揺れもの
 	q := slices.Clone(m.q)
 	r.click("springs")
