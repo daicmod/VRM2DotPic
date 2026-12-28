@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -620,8 +621,12 @@ type sheet struct {
 	name    string
 	seconds float64 // 1 周の長さ
 	tex     texture
-	objs    *group
+	objs    *group // 同じ画像を使う動きのうち、最初の 1 つだけが持つ
+	grid    grid
+	part    int // 1 枚の中で何番目の動きか
 }
+
+const allDirs = 99
 
 func (a *app) pixelPanel(r rect) {
 	u := a.u
@@ -640,21 +645,21 @@ func (a *app) pixelPanel(r rect) {
 	c := line("頭身").cols(2, 6*u.k)
 	option(c[0], "normal", "通常頭身")
 	option(c[1], "chibi", "ちび")
-	for i, q := range line("身長").cols(3, 6*u.k) {
-		n := []string{"48", "64", "96"}[i]
-		option(q, n, n+"px")
-	}
-	u.label(u.row(20), "動き (1 つにつき 1 枚ずつ書き出します)", cDim)
+	a.sheetPanel(line)
+	u.label(u.row(20), "動き", cDim)
 	for i := 0; i < len(a.motions); i += 3 {
 		c := u.row(24).cols(3, 6*u.k)
 		for k, mo := range a.motions[i:min(i+3, len(a.motions))] {
 			option(c[k], "motion "+mo.id, mo.name)
 		}
 	}
-	if v, ok := u.slider("frames", "動きのコマ数", a.frames, 2, 16, 0, true); ok {
-		a.frames = v
+	if v, ok := u.wideSlider("frames", "動きのコマ数", float64(a.spec.Frames), 2, 16, 2, 32, 0, a.spec.Idle != "only"); ok {
+		a.spec.Frames = int(v)
 	}
-	a.colors, _ = u.slider("colors", "色数", a.colors, 6, 64, 0, true)
+	a.choose(line("待機コマ"), "idle", &a.spec.Idle, [][2]string{{"first", "左端"}, {"middle", "まん中"}, {"none", "なし"}, {"only", "待機だけ"}})
+	a.arrangePanel(line)
+	a.colors, _ = u.slider("colors", "色数", a.colors, 6, 64, 0, a.spec.Palette == "")
+	a.paletteRow(line("パレット"))
 	option(u.row(24), "pose", "待機コマに今のポーズを使う")
 	option(u.row(24), "noeyes", "目のドットを描かない (目を閉じた表情用)")
 	q := line("出力先")
@@ -706,20 +711,179 @@ func (a *app) pixelPanel(r rect) {
 		}
 		u.openMenu(c[0], items)
 	}
-	dirName := func(d int) string {
-		if d == 8 {
-			return "8 方向すべて"
-		}
-		return fmt.Sprintf("%d°", d*45)
+	dirs := a.sheets[a.sheet].grid.dirs
+	if a.dir >= len(dirs) {
+		a.dir = allDirs
 	}
-	if u.button("dir", c[1], dirName(a.dir)+"  ▾", true) {
-		var items []menuItem
-		for d := 0; d <= 8; d++ {
-			items = append(items, menuItem{dirName(d), "", d == a.dir, func() { a.dir = d }})
+	name := func(d int) string {
+		if d == allDirs {
+			return fmt.Sprintf("%d 方向すべて", len(dirs))
 		}
+		return dirLabel(dirs[d])
+	}
+	if u.button("dir", c[1], name(a.dir)+"  ▾", true) {
+		var items []menuItem
+		for d := range dirs {
+			items = append(items, menuItem{name(d), "", d == a.dir, func() { a.dir = d }})
+		}
+		items = append(items, menuItem{name(allDirs), "", a.dir == allDirs, func() { a.dir = allDirs }})
 		u.openMenu(c[1], items)
 	}
 	a.playSheet(u.row(300))
+}
+
+// いくつかの中から 1 つを選ぶボタンの列
+func (a *app) choose(q rect, id string, v *string, items [][2]string) {
+	for i, c := range q.cols(len(items), 4*a.u.k) {
+		if a.u.toggle(id+" "+items[i][0], c, items[i][1], *v == items[i][0], true) {
+			*v = items[i][0]
+			a.u.again = true
+		}
+	}
+}
+
+func joinInts(v []int) string { return strings.Trim(fmt.Sprint(v), "[]") }
+
+// 大きさ・向き・カメラ
+func (a *app) sheetPanel(line func(string) rect) {
+	u, s := a.u, &a.spec
+	q := line("プリセット")
+	name := "自分で設定"
+	for _, p := range presets {
+		x := p.spec
+		x.Palette = s.Palette
+		if reflect.DeepEqual(x, *s) {
+			name = p.name
+		}
+	}
+	if u.button("preset", q, name+"  ▾", true) {
+		var items []menuItem
+		for _, p := range presets {
+			items = append(items, menuItem{p.name, "", p.name == name, func() {
+				keep := s.Palette
+				*s = p.spec.clone()
+				s.Palette, a.status = keep, ""
+			}})
+		}
+		items = append(items, menuItem{"ファイルから開く…", "", false, func() {
+			a.later(func() {
+				if f := chooseFile(false, "プリセットを開く", "", "プリセット", "*.json"); f != "" {
+					if x, err := findPreset(f); err != nil {
+						a.fail("開けませんでした", err)
+					} else {
+						*s = x
+					}
+				}
+			})
+		}}, menuItem{"ファイルに保存…", "", false, func() {
+			a.later(func() {
+				if f := chooseFile(true, "プリセットを保存", "preset.json", "プリセット", "*.json"); f != "" {
+					if err := saveJSON(f, *s); err != nil {
+						a.fail("保存できませんでした", err)
+					}
+				}
+			})
+		}})
+		u.openMenu(q, items)
+	}
+	q = line("身長 px")
+	half := q.cut((q.w - 70*u.k) / 2)
+	if t, ok := u.edit("sizes", half, joinInts(s.Sizes), "48 64 96", false); ok {
+		if v, err := parseSizes(words(t)); err != nil {
+			a.status = err.Error()
+		} else {
+			s.Sizes, a.status = v, ""
+		}
+	}
+	q.cut(8 * u.k)
+	u.label(q.cut(62*u.k), "コマ px", cText)
+	cell := ""
+	if s.Cell[1] > 0 {
+		cell = fmt.Sprintf("%dx%d", s.Cell[0], s.Cell[1])
+	}
+	if t, ok := u.edit("cell", q, cell, "自動 (例 48x64)", false); ok {
+		if v, err := parseCell(t); err != nil {
+			a.status = err.Error()
+		} else {
+			s.Cell, a.status = v, ""
+		}
+	}
+	q = line("向き")
+	b := rect{q.x + q.w - 34*u.k, q.y, 34 * u.k, q.h}
+	q.w -= 40 * u.k
+	var labels []string
+	for _, d := range s.Dirs {
+		labels = append(labels, dirLabel(d))
+	}
+	if t, ok := u.edit("dirs", q, strings.Join(labels, " "), "下 左 右 上", false); ok {
+		if v, err := parseDirs(words(t)); err != nil {
+			a.status = err.Error()
+		} else {
+			s.Dirs, a.status = v, ""
+		}
+	}
+	if u.button("dirs menu", b, "▾", true) {
+		var items []menuItem
+		for _, x := range []struct {
+			name string
+			dirs []float64
+		}{{"正面だけ", evenDirs(1)}, {"右向きだけ", []float64{90}}, {"右・左", evenDirs(2)}, {"4 方向 (下 右 上 左)", evenDirs(4)},
+			{"4 方向 (下 左 右 上: ツクールの順)", []float64{0, 270, 90, 180}}, {"斜め 4 方向", []float64{45, 315, 135, 225}}, {"8 方向", evenDirs(8)}, {"16 方向", evenDirs(16)}} {
+			items = append(items, menuItem{x.name, "", slices.Equal(x.dirs, s.Dirs), func() { s.Dirs = x.dirs }})
+		}
+		u.openMenu(b, items)
+	}
+	a.choose(line("写す範囲"), "framing", &s.Framing, [][2]string{{"full", "全身"}, {"bust", "上半身"}, {"face", "顔"}})
+	if v, ok := u.slider("elev", "見下ろす角度", s.Elev, 0, 80, 0, true); ok {
+		s.Elev = v
+	}
+}
+
+// シートの並べ方と、一緒に書き出すもの
+func (a *app) arrangePanel(line func(string) rect) {
+	u, s := a.u, &a.spec
+	c := u.row(24).cols(2, 6*u.k)
+	u.check("joined", c[0], "動きを 1 枚にまとめる", &s.Joined)
+	u.check("swap", c[1], "縦横を入れ替える", &s.Swap)
+	c = u.row(24).cols(2, 6*u.k)
+	u.check("json", c[0], "JSON (Aseprite 形式)", &s.JSON)
+	u.check("split", c[1], "1 コマずつの PNG も", &s.Split)
+	for _, x := range []struct {
+		id, name string
+		v        *int
+	}{{"margin", "外側の余白 px", &s.Margin}, {"gap", "コマの間 px", &s.Gap}} {
+		if v, ok := u.wideSlider(x.id, x.name, float64(*x.v), 0, 16, 0, 64, 0, true); ok {
+			*x.v = int(v)
+		}
+	}
+	if t, ok := u.edit("prefix", line("名前の頭"), s.Prefix, "ファイル名の頭に付ける文字 (なし)", false); ok {
+		s.Prefix = strings.TrimSpace(t)
+	}
+}
+
+func (a *app) paletteRow(q rect) {
+	u := a.u
+	b := q.cut(q.w - 74*u.k)
+	name := "自動で選ぶ"
+	if a.spec.Palette != "" {
+		name = filepath.Base(a.spec.Palette)
+	}
+	u.label(b, name, cText)
+	c := q.cols(2, 6*u.k)
+	if u.button("palette", c[0], "…", true) {
+		a.later(func() {
+			if f := chooseFile(false, "使う色のパレット", "", "パレット", "*.gpl;*.hex;*.png"); f != "" {
+				if p, err := loadPalette(f); err != nil {
+					a.fail("開けませんでした", err)
+				} else {
+					a.spec.Palette, a.status = f, fmt.Sprintf("%s (%d 色) だけを使います", filepath.Base(f), len(p))
+				}
+			}
+		})
+	}
+	if u.button("palette off", c[1], "×", a.spec.Palette != "") {
+		a.spec.Palette = ""
+	}
 }
 
 func isDir(p string) bool { st, err := os.Stat(p); return p != "" && err == nil && st.IsDir() }
@@ -773,15 +937,10 @@ func (a *app) settingsPanel() {
 // 編集中の状態をそのまま撮影する
 func (a *app) shoot() {
 	m := a.m
-	o := options{frames: int(a.frames), out: strings.TrimSpace(a.out), colors: int(a.colors), eyes: !a.opts["noeyes"]}
+	o := options{sheetSpec: a.spec.clone(), out: strings.TrimSpace(a.out), colors: int(a.colors), eyes: !a.opts["noeyes"]}
 	for _, v := range []string{"normal", "chibi"} {
 		if a.opts[v] {
 			o.variants = append(o.variants, v)
-		}
-	}
-	for _, h := range []int{48, 64, 96} {
-		if a.opts[strconv.Itoa(h)] {
-			o.sizes = append(o.sizes, h)
 		}
 	}
 	for _, x := range a.motions {
@@ -789,8 +948,12 @@ func (a *app) shoot() {
 			o.motions = append(o.motions, x)
 		}
 	}
-	if len(o.variants) == 0 || len(o.sizes) == 0 || len(o.motions) == 0 || o.out == "" {
-		a.status = "頭身・身長・動き・出力先を指定してください"
+	if len(o.variants) == 0 || len(o.motions) == 0 || o.out == "" {
+		a.status = "頭身・動き・出力先を指定してください"
+		return
+	}
+	if _, err := o.check(len(o.motions)); err != nil {
+		a.status = err.Error()
 		return
 	}
 	a.stopWalk()
@@ -809,16 +972,16 @@ func (a *app) shoot() {
 		m.q[j] = m.restQ[j]
 	}
 	wait, err := capture(a.r, m, o, custom, func(string) {})
-	var paths []string
+	var files []*sheetFile
 	if err == nil {
-		paths, err = wait()
+		files, err = wait()
 	}
 	if err != nil {
 		a.status = "失敗しました: " + err.Error()
 		return
 	}
 	a.status = fmt.Sprintf("完了 (%.1f 秒): %s", time.Since(begin).Seconds(), o.out)
-	if err := a.loadSheets(paths, o); err != nil {
+	if err := a.loadSheets(files); err != nil {
 		a.status = "シートを読めません: " + err.Error()
 	}
 }
@@ -832,7 +995,7 @@ func (a *app) springJoints() (out []int) {
 	return
 }
 
-func (a *app) loadSheets(paths []string, o options) error {
+func (a *app) loadSheets(files []*sheetFile) error {
 	last := ""
 	if a.sheet < len(a.sheets) {
 		last = a.sheets[a.sheet].name
@@ -841,46 +1004,57 @@ func (a *app) loadSheets(paths []string, o options) error {
 		s.objs.release()
 	}
 	a.sheets, a.sheet = nil, 0
-	for i, f := range paths {
-		p, err := readImage(f)
+	for _, f := range files {
+		p, err := readImage(f.path)
 		if err != nil {
 			return err
 		}
-		s := sheet{name: filepath.Base(f), seconds: o.motions[i/len(o.sizes)%len(o.motions)].seconds, objs: new(group)}
-		back := recordTo(s.objs)
-		s.tex = newTexture(p.w, p.h, rgba8, rgbaFmt, ubyteT, nearest, unsafe.Pointer(&p.rgba[0]))
+		objs := new(group)
+		back := recordTo(objs)
+		tex := newTexture(p.w, p.h, rgba8, rgbaFmt, ubyteT, nearest, unsafe.Pointer(&p.rgba[0]))
 		back()
-		a.sheets = append(a.sheets, s)
-		if s.name == last {
-			a.sheet = i
+		for k, mo := range f.motions {
+			s := sheet{name: filepath.Base(f.path), seconds: mo.seconds, tex: tex, objs: objs, grid: f.grid, part: k}
+			if objs = new(group); len(f.motions) > 1 {
+				s.name += " · " + mo.name
+			}
+			if s.name == last {
+				a.sheet = len(a.sheets)
+			}
+			a.sheets = append(a.sheets, s)
 		}
 	}
 	return nil
 }
 
 func (a *app) playSheet(r rect) {
-	u, t := a.u, a.sheets[a.sheet].tex
+	u, s := a.u, a.sheets[a.sheet]
+	g, t := s.grid, s.tex
 	u.box(r, 0x5A6E5AFF, 4*u.k, 0)
-	cell := t.h / 8
-	n0 := float64(t.w/cell - 1)
-	_, now := math.Modf(float64(time.Now().UnixMilli()) / 1000 / a.sheets[a.sheet].seconds)
-	frame := int(now*n0) + 1 // 0 は待機
-	cols, rows, first, n := 4, 2, 0, 8
-	if a.dir < 8 {
-		cols, rows, first, n = 1, 1, a.dir, 1
+	_, now := math.Modf(float64(time.Now().UnixMilli()) / 1000 / s.seconds)
+	play := g.play()
+	frame := play[min(int(now*float64(len(play))), len(play)-1)]
+	first, n := 0, len(g.dirs)
+	if a.dir < n {
+		first, n = a.dir, 1
 	}
-	z := math.Max(1, math.Floor(math.Min(r.w/float64(cols*cell), r.h/float64(rows*cell))))
-	if float64(cols*cell) > r.w {
-		z = r.w / float64(cols*cell)
+	cw, ch := float64(g.cw), float64(g.ch)
+	cols, z := 1, 0. // 一番大きく見える並べ方にする
+	for c := 1; c <= n; c++ {
+		if k := math.Min(r.w/(float64(c)*cw), r.h/(float64((n+c-1)/c)*ch)); k > z {
+			cols, z = c, k
+		}
 	}
-	size := float64(cell) * z
-	x0, y0 := math.Round(r.x+(r.w-size*float64(cols))/2), math.Round(r.y+(r.h-size*float64(rows))/2)
+	if z > 1 {
+		z = math.Floor(z)
+	}
+	rows := (n + cols - 1) / cols
+	x0, y0 := math.Round(r.x+(r.w-cw*z*float64(cols))/2), math.Round(r.y+(r.h-ch*z*float64(rows))/2)
+	w, h := float64(t.w), float64(t.h)
 	for k := 0; k < n; k++ {
-		d := first + k
-		q := rect{x0 + float64(k%cols)*size, y0 + float64(k/cols)*size, size, size}
-		w, h := float64(t.w), float64(t.h)
-		c := float64(cell)
-		u.image(t, q, float64(frame)*c/w, float64(d)*c/h, float64(frame+1)*c/w, float64(d+1)*c/h)
+		px, py := g.at(s.part, first+k, frame)
+		x, y := float64(px), float64(py)
+		u.image(t, rect{x0 + float64(k%cols)*cw*z, y0 + float64(k/cols)*ch*z, cw * z, ch * z}, x/w, y/h, (x+cw)/w, (y+ch)/h)
 	}
 }
 

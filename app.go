@@ -62,7 +62,7 @@ type app struct {
 	verts    int
 	opts     map[string]bool
 	colors   float64
-	frames   float64
+	spec     sheetSpec
 	out      string
 	detail   bool
 	sheets   []sheet
@@ -86,9 +86,9 @@ func newApp(w *window) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &app{u: u, w: w, r: r, outline: true, grid: true, speed: 1, motions: slices.Clone(motions), frames: 8, panelW: 460, alsoDark: true, only: true, colors: 24, dir: 8, hsv: [3]float64{0, 1, 1},
-		opts:   map[string]bool{"normal": true, "chibi": true, "48": true, "64": true, "96": true, "motion walk": true},
-		status: "表示中の体型・色・表情がそのまま反映されます (8 方向 × 待機 + 動き)"}
+	a := &app{u: u, w: w, r: r, outline: true, grid: true, speed: 1, motions: slices.Clone(motions), spec: standard(), panelW: 460, alsoDark: true, only: true, colors: 24, dir: allDirs, hsv: [3]float64{0, 1, 1},
+		opts:   map[string]bool{"normal": true, "chibi": true, "motion walk": true},
+		status: "表示中の体型・色・表情がそのまま反映されます"}
 	w.paint, w.drop = a.safeFrame, a.open
 	a.home()
 	return a, nil

@@ -30,7 +30,7 @@ func TestInputs(t *testing.T) {
 			t.Errorf("%v -> %v batch=%v err=%v", c.in, x.inputs, x.batch, err)
 		}
 	}
-	for _, bad := range [][]string{{a}, {a, b}, {filepath.Join(d, "*.zip"), out}, {a, filepath.Join(d, "memo.txt")}, {a, out, "--sizes", "50"}} {
+	for _, bad := range [][]string{{a}, {a, b}, {filepath.Join(d, "*.zip"), out}, {a, filepath.Join(d, "memo.txt")}, {a, out, "--sizes", "5"}} {
 		if _, err := parse(bad); err == nil { // {a, b} は出力先の書き忘れ
 			t.Errorf("エラーになるべき: %v", bad)
 		}

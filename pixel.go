@@ -5,8 +5,6 @@ import (
 	"image"
 	"math"
 	"math/rand"
-	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -15,8 +13,21 @@ const (
 	samples = 10000 // 減色で色を選ぶときに見るドット数
 )
 
-var cellOf = map[int]int{48: 64, 64: 80, 96: 128} // 身長px : 1コマの大きさpx
-var eyeWidth = map[string]map[int]int{"chibi": {48: 2, 64: 3, 96: 4}, "normal": {96: 1, 64: 1}}
+// 目のドットの幅。H は全身の高さ px。小さ過ぎると潰れ、大きければ元の絵の目がきちんと出るので描かない
+func eyeWidth(variant string, H float64) int {
+	switch {
+	case H > 112 || H < 24 || variant != "chibi" && H < 56:
+		return 0
+	case variant != "chibi" || H < 40:
+		return 1
+	case H < 56:
+		return 2
+	case H < 80:
+		return 3
+	}
+	return 4
+}
+
 var eyeDots = map[int][]string{4: {"LLLL", "LHLI", "LLLI", "IIJI", ".JJ."}, 3: {"LLL", "HLI", "LLI", "IJ."}, 2: {"LL", "HL", "LI"}, 1: {"L", "L", "I"}}
 
 type rgb [3]uint8
@@ -50,12 +61,18 @@ func newShape(variant string, im []byte, eyes [2][2]float64) (shape, error) {
 	return s, nil
 }
 
-// 1 枚を身長 H のコマへどう縮めるか
-func (s shape) place(eyes [2][2]float64, H int) (xs, ys []float32, marks [2][2]float64) {
-	C := float64(cellOf[H])
+// 写す範囲の下端を y にする (上半身・顔)
+func (s *shape) cut(y float64) {
+	s.total -= (s.g - y) * s.b
+	s.g = y
+}
+
+// 1 枚を身長 H のコマ (幅 cw、高さ ch、下の余白 base) へどう縮めるか
+func (s shape) place(eyes [2][2]float64, H, cw, ch, base int) (xs, ys []float32, marks [2][2]float64) {
+	C := float64(cw)
 	k := float64(H) / s.total
 	seam := float64(trunc((eyes[0][1]+eyes[1][1])/2*px + s.neck))
-	G := C - 4
+	G := float64(ch - base)
 	Y := func(y float64) float64 {
 		if y >= seam {
 			return G - (s.g-y)*s.b*k
@@ -64,9 +81,11 @@ func (s shape) place(eyes [2][2]float64, H int) (xs, ys []float32, marks [2][2]f
 	}
 	q := func(v float64) float32 { return float32(math.RoundToEven(v*32) / 32) }
 	yc := Y(seam)
-	for i := 0; i < cellOf[H]*scaleK; i++ {
+	for i := 0; i < cw*scaleK; i++ {
+		xs = append(xs, q(((float64(i)+.5)/scaleK-C/2)/k+px/2-.5))
+	}
+	for i := 0; i < ch*scaleK; i++ {
 		t := (float64(i) + .5) / scaleK
-		xs = append(xs, q((t-C/2)/k+px/2-.5))
 		if t >= yc {
 			ys = append(ys, q(s.g-(G-t)/(s.b*k)-.5))
 		} else {
@@ -98,12 +117,12 @@ var gauss = func() (k [9]float32) {
 }()
 
 // 縮小済みの 1 コマ (乗算済み) を切り出し、軽くシャープをかける
-func sharpen(at []float32, size, cols, col, row int) cell {
-	stride := size * cols
-	px4 := func(x, y int) []float32 { o := ((row*size+y)*stride + col*size + x) * 4; return at[o : o+4 : o+4] }
-	x0, y0, x1, y1 := size, size, -1, -1
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
+func sharpen(at []float32, cw, ch, cols, col, row int) cell {
+	stride := cw * cols
+	px4 := func(x, y int) []float32 { o := ((row*ch+y)*stride + col*cw + x) * 4; return at[o : o+4 : o+4] }
+	x0, y0, x1, y1 := cw, ch, -1, -1
+	for y := 0; y < ch; y++ {
+		for x := 0; x < cw; x++ {
 			if px4(x, y)[3] > 0 {
 				x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
 			}
@@ -112,10 +131,10 @@ func sharpen(at []float32, size, cols, col, row int) cell {
 	if x1 < 0 {
 		return cell{}
 	}
-	x0, y0, x1, y1 = max(0, x0-1), max(0, y0-1), min(size, x1+2), min(size, y1+2) // 縁取りの分だけ余白を残す
+	x0, y0, x1, y1 = max(0, x0-1), max(0, y0-1), min(cw, x1+2), min(ch, y1+2) // 縁取りの分だけ余白を残す
 	c := cell{x0: x0, y0: y0, w: x1 - x0, h: y1 - y0}
 	c.rgb, c.on, c.idx = make([]float32, c.w*c.h*3), make([]bool, c.w*c.h), make([]int16, c.w*c.h)
-	mirror := func(v int) int { // 端は折り返す
+	mirror := func(v, size int) int { // 端は折り返す
 		if v < 0 {
 			return -v
 		}
@@ -129,7 +148,7 @@ func sharpen(at []float32, size, cols, col, row int) cell {
 		for x := 0; x < c.w; x++ {
 			var s [4]float32
 			for i, g := range gauss {
-				p := px4(mirror(x0+x+i-4), mirror(y0+y))
+				p := px4(mirror(x0+x+i-4, cw), mirror(y0+y, ch))
 				s[0] += g * p[0]
 				s[1] += g * p[1]
 				s[2] += g * p[2]
@@ -328,12 +347,13 @@ func kmeans(pts [][3]float32, k int, r *rand.Rand) ([][3]float32, float64) {
 }
 
 type options struct {
+	sheetSpec
 	out      string
 	variants []string
 	motions  []*motion
-	frames   int // 動きのコマ数 (待機を除く)
-	sizes    []int
 	colors   int
+	fixed    []rgb   // 指定されたパレット。なければ colors 色を自動で選ぶ
+	zoom     float64 // 全身が、写した範囲の何倍の高さか
 	eyes     bool
 	tint     [3]float64
 	line     [3]uint8
@@ -347,8 +367,8 @@ type sharedPalette struct {
 	colors [][3]float32
 }
 
-// 減色・縁取り・目の描き込みをしてシートを保存する
-func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]float64, o options, shared *sharedPalette, first bool) (string, error) {
+// 減色・縁取り・目の描き込みをして、シートの mo 番目の動きの場所に描く
+func build(variant string, H int, file *sheetFile, mo int, at []float32, marks [][][2][2]float64, o options, shared *sharedPalette, first bool) error {
 	if first {
 		defer shared.once.Do(func() { close(shared.ready) }) // 失敗しても、待っている側を止めない
 	}
@@ -356,15 +376,15 @@ func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]flo
 	if o.bigHead {
 		eyes = "chibi"
 	}
-	C, line, cols := cellOf[H], rgb(o.line), len(marks)
-	cells := make([]cell, cols*8)
+	line, cols, rows := rgb(o.line), len(marks), len(file.dirs)
+	cells := make([]cell, cols*rows)
 	var wg sync.WaitGroup
 	for f := 0; f < cols; f++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for d := 0; d < 8; d++ {
-				cells[f*8+d] = sharpen(at, C, cols, f, d)
+			for d := 0; d < rows; d++ {
+				cells[f*rows+d] = sharpen(at, file.cw, file.ch, cols, f, d)
 			}
 		}()
 	}
@@ -378,20 +398,26 @@ func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]flo
 		}
 	}
 	if len(lab) == 0 {
-		return "", fmt.Errorf("モデルが画面に映りません")
+		return fmt.Errorf("モデルが画面に映りません")
 	}
-	if first {
+	if first && o.fixed == nil {
 		shared.colors = palette(lab, o.colors-5)
 		shared.once.Do(func() { close(shared.ready) })
 	}
 	<-shared.ready
 	cen := shared.colors
 	if len(cen) == 0 {
-		return "", fmt.Errorf("色を決められませんでした")
+		return fmt.Errorf("色を決められませんでした")
 	}
 	pal := make([]rgb, len(cen))
 	for i := range cen {
 		pal[i] = fromLab(cen[i])
+	}
+	snap := func(c rgb) rgb { return c } // 縁取りや目の色
+	if o.fixed != nil {
+		pal = o.fixed
+		snap = func(c rgb) rgb { i, _ := nearestColor(c.lab(), cen); return pal[i] }
+		line = snap(line)
 	}
 	mix := func(c rgb) (r rgb) {
 		for i := range c {
@@ -399,11 +425,12 @@ func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]flo
 		}
 		return
 	}
-	dots := map[rune]rgb{'L': lash, 'H': shine, 'I': mix(irisA), 'J': mix(irisB)}
-	im := image.NewNRGBA(image.Rect(0, 0, C*cols, C*8))
+	dots := map[rune]rgb{'L': snap(lash), 'H': snap(shine), 'I': snap(mix(irisA)), 'J': snap(mix(irisB))}
+	im, tall := file.im, float64(H)*o.zoom
 	base := 0
 	for n, c := range cells {
-		f, d := n/8, n%8
+		f, d := n/rows, n%rows
+		ox, oy := file.at(mo, d, f)
 		start := base
 		for _, on := range c.on {
 			base += b2i(on)
@@ -411,34 +438,44 @@ func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]flo
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			paint(im, c, lab[start:], cen, pal, line, f*C, d*C)
-			w := eyeWidth[eyes][H]
-			if w == 0 || !o.eyes || d > 2 && d < 6 {
+			paint(im, c, lab[start:], cen, pal, line, ox, oy)
+			w := eyeWidth(eyes, tall)
+			side := math.Remainder(file.dirs[d], 360) // 正面からの角度。右向きが正
+			turn := math.Abs(side)
+			if w == 0 || !o.eyes || turn > 100 {
 				return
 			}
 			E := marks[f][d][:]
 			far := math.NaN()
-			switch d {
-			case 1:
-				far = math.Max(E[0][0], E[1][0])
-			case 7:
-				far = math.Min(E[0][0], E[1][0])
-			case 2, 6:
+			l, r := E[0], E[1]
+			if l[0] > r[0] {
+				l, r = r, l
+			}
+			switch {
+			case turn >= 85:
 				E = [][2]float64{{(E[0][0] + E[1][0]) / 2, E[0][1]}}
+			case turn >= 60 && side > 0: // 奥の目はほとんど隠れる
+				E = [][2]float64{l}
+			case turn >= 60:
+				E = [][2]float64{r}
+			case turn >= 30 && side > 0:
+				far = r[0]
+			case turn >= 30:
+				far = l[0]
 			}
 			for _, e := range E {
 				ww := w
-				if e[0] == far || d == 2 || d == 6 {
+				if e[0] == far || turn >= 60 {
 					ww = max(1, w-1)
 				}
 				st := eyeDots[ww]
 				x0 := int(math.RoundToEven(e[0] - float64(ww)/2))
-				y0 := int(math.RoundToEven(e[1] - float64(len(st))/2 + float64(H)/80))
+				y0 := int(math.RoundToEven(e[1] - float64(len(st))/2 + tall/80))
 				for j, row := range st {
 					for i, ch := range row {
 						x, y := x0+i-c.x0, y0+j-c.y0
 						if q, ok := dots[ch]; ok && x >= 0 && y >= 0 && x < c.w && y < c.h && c.on[y*c.w+x] {
-							set(im, f*C+x0+i, d*C+y0+j, q)
+							set(im, ox+x0+i, oy+y0+j, q)
 						}
 					}
 				}
@@ -446,16 +483,7 @@ func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]flo
 		}()
 	}
 	wg.Wait()
-	b, err := encodePNG(im)
-	if err != nil {
-		return "", err
-	}
-	name := fmt.Sprintf("%s_%dpx_sheet.png", variant, H)
-	if mo != walk {
-		name = fmt.Sprintf("%s_%dpx_%s_sheet.png", variant, H, mo.id)
-	}
-	path := filepath.Join(o.out, name)
-	return path, os.WriteFile(path, b, 0o644)
+	return nil
 }
 
 func set(im *image.NRGBA, x, y int, c rgb) {
@@ -489,7 +517,7 @@ func paint(im *image.NRGBA, c cell, lab [][3]float32, cen [][3]float32, pal []rg
 				}
 				continue
 			}
-			var count [64]uint8 // 孤立ドットは周囲で一番多い色にする
+			var count [256]uint8 // 孤立ドットは周囲で一番多い色にする
 			alone := true
 			for dy := -1; dy <= 1; dy++ {
 				for dx := -1; dx <= 1; dx++ {

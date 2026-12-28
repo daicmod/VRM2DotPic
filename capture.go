@@ -1,6 +1,6 @@
 package main
 
-// モデルを 8 方向 × (待機 1 + 歩き 8) で撮影する
+// モデルを、指定した向き × コマで撮影する
 
 import (
 	"encoding/json"
@@ -189,10 +189,13 @@ func load(path string, lap func(string)) (l loaded) {
 
 // 撮影する。減色などの仕上げは裏で続くので、返した関数で完了を待つ。
 // r には m を設定しておくこと。m のポーズは変わったまま残る
-func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (wait func() ([]string, error), err error) {
+func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (wait func() ([]*sheetFile, error), err error) {
 	defer func() { m.overlay = nil }()
+	if a.fixed, err = a.check(len(a.motions)); err != nil {
+		return nil, err
+	}
 	heads, _ := m.proportion()
-	a.bigHead = heads < 4
+	a.bigHead, a.zoom = heads < 4, 1
 	a.tint, a.line = [3]float64{1, 1, 1}, cfg.Line
 	for _, x := range m.materials {
 		if strings.Contains(x.name, "Iris") {
@@ -209,67 +212,130 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 	if err != nil {
 		return nil, err
 	}
-	headZ, top0 := m.posOf("head")[2], math.Inf(-1)
-	m.eachVertex("", func(v vec3) { top0 = math.Max(top0, v[2]) })
-
-	type result struct {
-		path string
-		err  error
+	highest := func() (z float64) {
+		z = math.Inf(-1)
+		m.eachVertex("", func(v vec3) { z = math.Max(z, v[2]) })
+		return
 	}
-	results := make([]result, len(a.variants)*len(a.motions)*len(a.sizes))
+	headZ, top0 := m.posOf("head")[2], highest()
+
+	var files []*sheetFile
+	var fixed [][3]float32
+	for _, c := range a.fixed {
+		fixed = append(fixed, c.lab())
+	}
+	errs := make([]error, len(a.variants)*len(a.motions)*len(a.Sizes))
 	wg := new(sync.WaitGroup)
-	at := 0
+	at, steps := 0, a.steps()
 	for _, v := range a.variants {
 		head := 1.
 		if v == "chibi" {
 			head = cfg.ChibiHead
 		}
-		top := headZ + (top0-headZ)*head
+		top, low, wide := headZ+(top0-headZ)*head, 0., 1/fill
+		a.zoom = 1
+		if a.framed() { // 待機の姿勢から、写す範囲の下端を決める
+			setPose(m, head, walk, -1, custom)
+			tall := highest()
+			hips, neck := m.posOf("hips")[2], m.posOf("head")[2]
+			if low = hips + (neck-hips)*.4; a.Framing == "face" {
+				low = neck - (neck-hips)*.12
+			}
+			top = math.Max(tall, low+.05)
+			a.zoom = top / (top - low)
+			for _, H := range a.Sizes { // 横長のコマでも端まで写す
+				cw, _ := a.cellFor(H)
+				wide = math.Max(wide, float64(cw)/float64(H)*1.05)
+			}
+		}
 		colors := map[int]*sharedPalette{} // 同じ大きさのシートは、どの動きでも同じ色を使う
-		for _, H := range a.sizes {
-			colors[H] = &sharedPalette{ready: make(chan bool)}
+		sheets := map[int]*sheetFile{}
+		for _, H := range a.Sizes {
+			c := &sharedPalette{ready: make(chan bool), colors: fixed}
+			if fixed != nil {
+				c.once.Do(func() { close(c.ready) })
+			}
+			colors[H] = c
 		}
 		for mi, mo := range a.motions {
 			err := func() error {
 				temp := new(group)
 				defer recordTo(temp)()
 				defer temp.release()
-				span, middle := top/fill, 0.
-				middle = top*.5 + span*.03
+				span := (top - low) * wide
+				if !a.framed() {
+					span = top / fill
+				}
+				middle := low + (top-low)*.5 + span*.03
 				if mo != walk { // 跳んだり腕を上げたりしても切れないよう、上を広めに写す
 					low := middle - span/2
 					span *= 1.3
 					middle = low + span/2
 				}
 				var sh shape
-				atlases := make([]*atlas, len(a.sizes))
-				for i, H := range a.sizes {
+				atlases := make([]*atlas, len(a.Sizes))
+				for i, H := range a.Sizes {
+					cw, ch := a.cellFor(H)
 					var err error
-					if atlases[i], err = newAtlas(cellOf[H], a.frames+1); err != nil {
+					if atlases[i], err = newAtlas(cw, ch, len(steps), len(a.Dirs)); err != nil {
 						return err
 					}
 				}
-				for f := 0; f <= a.frames; f++ {
-					setPose(m, head, mo, float64(f-1)/float64(a.frames), custom) // f=0 は負 = 待機
-					r.upload()
+				look := func(az float64) (eyes [2][2]float64) {
+					cam := view{az: az, elev: a.Elev, height: span, target: vec3{0, 0, middle}}
+					r.vp, r.light = cam.matrix(1), cam.light()
+					r.draw()
 					w := m.worldOf("head")
-					for d := 0; d < 8; d++ {
-						cam := view{az: float64(d * 45), elev: 10, height: span, target: vec3{0, 0, middle}}
-						r.vp, r.light = cam.matrix(1), cam.light()
-						r.draw()
-						var eyes [2][2]float64
-						for i := range ir {
-							p := r.vp.point(w.point(ir[i]))
-							eyes[i] = [2]float64{p[0]*.5 + .5, .5 - p[1]*.5}
+					for i := range ir {
+						p := r.vp.point(w.point(ir[i]))
+						eyes[i] = [2]float64{p[0]*.5 + .5, .5 - p[1]*.5}
+					}
+					return
+				}
+				// 正面の待機姿勢で寸法を測る
+				setPose(m, head, mo, -1, custom)
+				r.upload()
+				front := look(0)
+				var err error
+				if sh, err = newShape(v, r.readFrame(), front); err != nil {
+					return err
+				}
+				level := func(z float64) float64 { return (.5 - r.vp.point(vec3{0, 0, z})[1]*.5) * px }
+				if a.framed() {
+					sh.cut(level(low))
+				}
+				ground := level(0)
+				for i, H := range a.Sizes {
+					if !a.Joined || mi == 0 {
+						list := []*motion{mo}
+						if a.Joined {
+							list = a.motions
 						}
-						if f == 0 && d == 0 {
-							var err error
-							if sh, err = newShape(v, r.readFrame(), eyes); err != nil {
-								return err
-							}
+						sheets[H] = newSheetFile(&a, v, H, list)
+						files = append(files, sheets[H])
+						g := atlases[i].ch - a.base(H, atlases[i].ch)
+						sheets[H].pivot = [2]int{atlases[i].cw / 2, g}
+						if !a.framed() {
+							sheets[H].pivot[1] = g - int(math.Round((sh.g-ground)*sh.b*float64(H)/sh.total))
 						}
-						for i, H := range a.sizes {
-							xs, ys, marks := sh.place(eyes, H)
+					}
+				}
+				for f, step := range steps {
+					if t := -1.; f > 0 || step >= 0 {
+						if step >= 0 {
+							t = a.time(step)
+						}
+						setPose(m, head, mo, t, custom)
+						r.upload()
+					}
+					for d, az := range a.Dirs {
+						eyes := front // 測ったときの絵をそのまま使える
+						if f+d > 0 || step >= 0 || az != 0 {
+							eyes = look(az)
+						}
+						for i, H := range a.Sizes {
+							cw, ch := atlases[i].cw, atlases[i].ch
+							xs, ys, marks := sh.place(eyes, H, cw, ch, a.base(H, ch))
 							if f+d > 0 {
 								xs = nil // 横方向は全コマ共通
 							}
@@ -279,14 +345,23 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 					}
 				}
 				lap(v + " " + mo.name + " の描画命令")
-				for i, H := range a.sizes {
-					data, slot := atlases[i].read(), at
+				for i, H := range a.Sizes {
+					data, slot, file, part, o := atlases[i].read(), at, sheets[H], 0, a
+					if a.Joined {
+						part = mi
+					}
 					at++
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
-						p, err := build(v, H, mo, data, atlases[i].marks, a, colors[H], mi == 0)
-						results[slot] = result{p, err}
+						err := build(v, H, file, part, data, atlases[i].marks, o, colors[H], mi == 0)
+						if err != nil {
+							file.failed.Store(true)
+						}
+						if file.left.Add(-1) == 0 && !file.failed.Load() {
+							err = file.save(&o)
+						}
+						errs[slot] = err
 						lap(fmt.Sprintf("  仕上げ %s %s %d", v, mo.name, H))
 					}()
 				}
@@ -301,14 +376,8 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 	if e := glGetError.call(); e != 0 {
 		return nil, fmt.Errorf("OpenGL エラー 0x%x", e)
 	}
-	return func() (paths []string, err error) {
+	return func() ([]*sheetFile, error) {
 		wg.Wait()
-		for _, x := range results {
-			if x.err != nil {
-				return nil, x.err
-			}
-			paths = append(paths, x.path)
-		}
-		return
+		return files, errors.Join(errs...)
 	}, nil
 }

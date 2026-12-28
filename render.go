@@ -473,20 +473,23 @@ func (t texture) pixels() []byte {
 	return out
 }
 
-// 9×8 コマを GPU 上に敷き詰めておき、最後に 1 回で読み出す
+// 全コマを GPU 上に敷き詰めておき、最後に 1 回で読み出す
 type atlas struct {
-	cell     int
-	tex      texture
-	fbo      uint32
-	mapX, mY texture
-	cols     int
-	marks    [][8][2][2]float64
+	cw, ch     int // 1 コマの大きさ
+	cols, rows int
+	tex        texture
+	fbo        uint32
+	mapX, mY   texture
+	marks      [][][2][2]float64 // 列・向きごとの瞳の位置
 }
 
-func newAtlas(cell, cols int) (*atlas, error) {
-	a := &atlas{cell: cell, cols: cols, marks: make([][8][2][2]float64, cols), tex: newTexture(cell*cols, cell*8, rgba32f, rgbaFmt, floatT, nearest, nil)}
-	a.mapX = newTexture(cell*scaleK, 1, r32f, redFmt, floatT, nearest, nil)
-	a.mY = newTexture(cell*scaleK, 1, r32f, redFmt, floatT, nearest, nil)
+func newAtlas(cw, ch, cols, rows int) (*atlas, error) {
+	a := &atlas{cw: cw, ch: ch, cols: cols, rows: rows, tex: newTexture(cw*cols, ch*rows, rgba32f, rgbaFmt, floatT, nearest, nil)}
+	for i := 0; i < cols; i++ {
+		a.marks = append(a.marks, make([][2][2]float64, rows))
+	}
+	a.mapX = newTexture(cw*scaleK, 1, r32f, redFmt, floatT, nearest, nil)
+	a.mY = newTexture(ch*scaleK, 1, r32f, redFmt, floatT, nearest, nil)
 	var err error
 	a.fbo, err = newFBO(a.tex, false)
 	glClearColor.call(0, 0, 0, 0)
@@ -499,7 +502,7 @@ func (r *renderer) put(a *atlas, col, row int, xs, ys []float32) {
 		a.mapX.write(redFmt, floatT, unsafe.Pointer(&xs[0]))
 	}
 	a.mY.write(redFmt, floatT, unsafe.Pointer(&ys[0]))
-	target(a.fbo, col*a.cell, row*a.cell, a.cell, a.cell)
+	target(a.fbo, col*a.cw, row*a.ch, a.cw, a.ch)
 	r.cell.use()
 	r.frame.use(0)
 	a.mapX.use(1)
@@ -508,12 +511,12 @@ func (r *renderer) put(a *atlas, col, row int, xs, ys []float32) {
 	r.cell.int("u_x", 1)
 	r.cell.int("u_y", 2)
 	r.cell.int("u_k", scaleK)
-	r.cell.int("u_at", col*a.cell, row*a.cell)
+	r.cell.int("u_at", col*a.cw, row*a.ch)
 	r.fill()
 }
 
 func (a *atlas) read() []float32 {
-	b := make([]float32, a.cell*a.cell*a.cols*8*4)
+	b := make([]float32, a.cw*a.ch*a.cols*a.rows*4)
 	a.tex.read(floatT, unsafe.Pointer(&b[0]))
 	return b
 }

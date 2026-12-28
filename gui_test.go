@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -360,6 +361,64 @@ func testGUI(t *testing.T, w *window) {
 	a.dir = 8
 	a.u.scroll["pixel"] = 1e9
 	r.shot("9_sheet")
+
+	// シートの指定
+	r.click("preset")
+	r.click("menu1")
+	if a.spec.Prefix != "$" || a.spec.Cell != [2]int{48, 48} || len(a.spec.Dirs) != 4 {
+		t.Error("プリセット", a.spec)
+	}
+	r.shot("9_preset")
+	r.click("shoot")
+	if len(a.sheets) != 2 || a.sheets[0].name != "$normal_42px_sheet.png" || a.sheets[0].tex.w != 144 || a.sheets[0].tex.h != 192 {
+		t.Error("ツクール用", a.status, len(a.sheets))
+	}
+	r.typing("sizes", "40、300")
+	if a.spec.Sizes[0] != 42 || a.status == "" {
+		t.Error("おかしな身長", a.spec.Sizes, a.status)
+	}
+	r.typing("sizes", "40")
+	r.typing("cell", "56x60")
+	r.typing("dirs", "右 左 22.5")
+	r.click("idle first")
+	r.click("framing bust")
+	r.click("framing full")
+	r.click("joined")
+	r.click("swap")
+	r.click("json")
+	r.typing("gap#", "2")
+	r.typing("elev#", "20")
+	r.typing("prefix", "")
+	file = filepath.Join(dir, "pal.hex")
+	must(t, os.WriteFile(file, []byte("000000\n804020\nffffff\n"), 0o644))
+	r.click("palette")
+	file = filepath.Join(dir, "preset.json")
+	r.click("preset")
+	r.click("menu7")
+	want := a.spec.clone()
+	r.click("preset")
+	r.click("menu0")
+	if a.spec.Palette == "" || a.spec.Elev != 10 {
+		t.Error("標準に戻す", a.spec)
+	}
+	r.click("preset")
+	r.click("menu6")
+	if !reflect.DeepEqual(a.spec, want) || !slices.Equal(want.Dirs, []float64{90, 270, 22.5}) || want.Cell != [2]int{56, 60} || want.Gap != 2 || want.Elev != 20 || !want.Joined || !want.JSON {
+		t.Error("プリセットの保存と読み込み", a.spec, want, asked)
+	}
+	r.click("optmotion jump")
+	r.click("shoot")
+	if len(a.sheets) != 4 || a.sheets[1].part != 1 || a.sheets[0].tex != a.sheets[1].tex || len(asked) > 0 {
+		t.Error("1 枚にまとめたシート", a.status, len(a.sheets), asked)
+	}
+	a.sheet = 1
+	r.shot("9_custom")
+	a.u.scroll["pixel"] = 1e9
+	r.shot("9_custom_sheet")
+	r.click("palette off")
+	if a.spec.Palette != "" {
+		t.Error("パレットを外す")
+	}
 
 	// 情報
 	r.click("tab情報")

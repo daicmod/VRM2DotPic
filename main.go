@@ -8,21 +8,28 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-const usage = `VRM からドット絵の歩行シートを作る
+const usage = `VRM からドット絵のシートを作る
 
   vrmdot model.vrm out              1 体。out にシートを保存
   vrmdot a.vrm b.vrm フォルダ out   一括。out\モデル名 にそれぞれ保存 (*.vrm も可)
 
-  指定できること: [--variants normal chibi] [--sizes 48 64 96] [--colors 24]
-                  [--expr 名前=値 ...] [--pose pose.json] [--config 設定.json] [--no-eyes] [--time]
-                  [--motion walk run jump wave idle bow cheer 踊り.vrma ...] [--frames 8]`
+  内容    --variants normal chibi   --motion walk run jump wave idle bow cheer 踊り.vrma
+          --expr 名前=値   --pose pose.json   --config 設定.json   --no-eyes
+  大きさ  --sizes 48 64 96 (身長 px、12〜256)   --cell 48x64 (1 コマ。省略すると身長に合わせる)
+  向き    --dirs 8 (1 2 4 8 16)   --dirs down left right up (並べる順)   --dirs 0 22.5 45 (角度)
+  カメラ  --elev 10 (見下ろす角度 0〜80)   --framing full / bust / face
+  配置    --frames 8   --idle first / middle / none / only   --swap (縦横を入れ替え)
+          --joined (全部の動きを 1 枚に)   --margin 0   --gap 0   --split (1 コマずつの PNG も)
+  連携    --json (Aseprite 形式)   --prefix 文字
+  色      --colors 24   --palette 色.gpl (.hex .png も可)
+  まとめ  --preset standard / rpgmaker / side / topdown / quarter / face / 自作.json
+  その他  --time (所要時間)`
 
 type args struct {
 	inputs []string
@@ -35,15 +42,41 @@ type args struct {
 }
 
 func parse(in []string) (a args, err error) {
-	a.colors, a.eyes, a.frames = 24, true, 8
-	key := ""
-	var pos []string
+	a.colors, a.eyes, a.sheetSpec = 24, true, standard()
+	for i, s := range in { // ほかの指定は、書いた順番によらずプリセットより優先する
+		if s == "--preset" {
+			if i+1 == len(in) {
+				return a, errors.New("--preset の名前がありません")
+			}
+			if a.sheetSpec, err = findPreset(in[i+1]); err != nil {
+				return a, err
+			}
+		}
+	}
+	number := func(key, s string, to *int) error {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return errors.New(key + " は整数で指定してください: " + s)
+		}
+		*to = n
+		return nil
+	}
+	key, cell := "", false
+	var pos, sizes, dirs []string
 	for _, s := range in {
 		switch {
 		case s == "--no-eyes":
 			a.eyes, key = false, ""
 		case s == "--time":
 			a.time, key = true, ""
+		case s == "--swap":
+			a.Swap, key = true, ""
+		case s == "--joined":
+			a.Joined, key = true, ""
+		case s == "--split":
+			a.Split, key = true, ""
+		case s == "--json":
+			a.JSON, key = true, ""
 		case strings.HasPrefix(s, "--"):
 			key = s
 		case key == "--variants":
@@ -52,11 +85,35 @@ func parse(in []string) (a args, err error) {
 			}
 			a.variants = append(a.variants, s)
 		case key == "--sizes":
-			n, _ := strconv.Atoi(s)
-			if cellOf[n] == 0 {
-				return a, errors.New("--sizes は 48, 64, 96 から選んでください: " + s)
+			sizes = append(sizes, s)
+		case key == "--dirs":
+			dirs = append(dirs, s)
+		case key == "--cell":
+			if a.Cell, err = parseCell(s); err != nil {
+				return a, err
 			}
-			a.sizes = append(a.sizes, n)
+			key, cell = "", true
+		case key == "--elev":
+			if a.Elev, err = strconv.ParseFloat(s, 64); err != nil {
+				return a, errors.New("--elev は数で指定してください: " + s)
+			}
+			key = ""
+		case key == "--framing":
+			a.Framing, key = s, ""
+		case key == "--idle":
+			a.Idle, key = s, ""
+		case key == "--palette":
+			a.Palette, key = s, ""
+		case key == "--prefix":
+			a.Prefix, key = s, ""
+		case key == "--preset":
+			key = ""
+		case key == "--margin", key == "--gap", key == "--frames":
+			to := map[string]*int{"--margin": &a.Margin, "--gap": &a.Gap, "--frames": &a.Frames}[key]
+			if err = number(key, s, to); err != nil {
+				return a, err
+			}
+			key = ""
 		case key == "--colors":
 			if a.colors, err = strconv.Atoi(s); err != nil {
 				return a, errors.New("--colors は数で指定してください: " + s)
@@ -73,11 +130,6 @@ func parse(in []string) (a args, err error) {
 				}
 			}
 			a.motions = append(a.motions, mo)
-		case key == "--frames":
-			if a.frames, err = strconv.Atoi(s); err != nil || a.frames < 2 || a.frames > 32 {
-				return a, errors.New("--frames は 2〜32 にしてください: " + s)
-			}
-			key = ""
 		case key == "--expr":
 			a.expr = append(a.expr, s)
 			key = ""
@@ -110,12 +162,23 @@ func parse(in []string) (a args, err error) {
 	if a.motions == nil {
 		a.motions = []*motion{walk}
 	}
-	if a.sizes == nil {
-		a.sizes = []int{48, 64, 96}
+	if dirs != nil {
+		if a.Dirs, err = parseDirs(dirs); err != nil {
+			return a, err
+		}
 	}
-	slices.Sort(a.sizes)
-	a.sizes = slices.Compact(a.sizes)
-	return a, nil
+	if sizes != nil {
+		if a.Sizes, err = parseSizes(sizes); err != nil {
+			return a, err
+		}
+		if !cell {
+			a.Cell = [2]int{} // プリセットのコマは、別の身長には合わない
+		}
+	} else if cell && a.Cell[1] > 0 {
+		a.Sizes = []int{a.fitSize()}
+	}
+	_, err = a.check(len(a.motions))
+	return a, err
 }
 
 // フォルダとワイルドカードをファイルの一覧にする。一括モードかどうかも返す
@@ -221,9 +284,9 @@ func run(a args) error {
 		finish.Add(1)
 		go func() { // 仕上げを待つ間に次のモデルを描く
 			defer finish.Done()
-			var paths []string
+			var files []*sheetFile
 			if err == nil {
-				paths, err = wait()
+				files, err = wait()
 			}
 			<-slots
 			mu.Lock()
@@ -240,7 +303,9 @@ func run(a args) error {
 			case err != nil:
 				fmt.Fprintln(os.Stderr, err)
 			default:
-				fmt.Println(strings.Join(paths, "\n"))
+				for _, f := range files {
+					fmt.Println(f.path)
+				}
 			}
 		}()
 	}
@@ -259,7 +324,7 @@ func run(a args) error {
 var errReported = errors.New("失敗したモデルがあります") // 内容は表示済み
 
 // 1 体を指定どおりに撮影する。返した関数で仕上げの完了を待つ
-func one(r *renderer, l loaded, a args, out string, lap func(string)) (wait func() ([]string, error), err error) {
+func one(r *renderer, l loaded, a args, out string, lap func(string)) (wait func() ([]*sheetFile, error), err error) {
 	defer func() {
 		if e := recover(); e != nil { // おかしなデータで落ちても、残りのモデルは続ける
 			err = fmt.Errorf("処理できないモデルです: %v", e)

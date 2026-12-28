@@ -477,6 +477,7 @@ func testRender(t *testing.T) {
 	if d := gap(z, shot(resave(t, a), styleMToon)); d > 2 {
 		t.Error("保存すると非表示が戻る", d)
 	}
+	testSheets(t, r)
 }
 
 func first(a, _ float64) float64 { return a }
