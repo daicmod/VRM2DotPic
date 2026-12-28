@@ -29,6 +29,7 @@ def camera(st, az, height, cz, elev=0):
     st.camera(az, height, cz, elev)
     s = math.radians(az + 40); st.light((math.sin(s), math.cos(s), .9))
 
-def render(st, w, h):
+def render(st, w, h, read=True):
+    """RGBA 配列。read=False なら GPU に置いたまま返す(速い)"""
     # MSAA は GPU によって描くたびに値が 1 ほど揺れ、減色結果まで変わる。3倍で描いて縮めれば毎回同じになる
-    return st.render(w, h, style='sprite', ssaa=3, samples=0)
+    return st.render(w, h, style='sprite', ssaa=3, samples=0, read=read)

@@ -1,6 +1,4 @@
 """moderngl によるオフスクリーン描画。GUI もスクリプトもこれ 1 つを使う"""
-from concurrent.futures import ThreadPoolExecutor
-
 import moderngl
 import numpy as np
 
@@ -58,6 +56,25 @@ void main(){
   c=mix(c*12.92,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(.0031308,c));
   o=vec4(mix(c,mix(u_bg.rgb,c,s.a),u_bg.a),mix(s.a,1.,u_bg.a));
 }"""
+# 画像を任意の座標表で読み (双一次補間、乗算済みアルファ)、K×K 点の平均を 1 ドットにする
+CELL = """
+#version 330
+uniform sampler2D u_src, u_x, u_y; uniform int u_k; uniform ivec2 u_at; out vec4 o;
+ivec2 size;
+vec4 px(ivec2 p){
+  if(p.x<0||p.y<0||p.x>=size.x||p.y>=size.y) return vec4(0);
+  vec4 c=texelFetch(u_src,ivec2(p.x,size.y-1-p.y),0); return vec4(c.rgb*c.a,c.a); }
+void main(){
+  size=textureSize(u_src,0); ivec2 p=(ivec2(gl_FragCoord.xy)-u_at)*u_k; vec4 s=vec4(0);
+  for(int j=0;j<u_k;j++){
+    float y=texelFetch(u_y,ivec2(p.y+j,0),0).r; int y0=int(floor(y)); float v=y-float(y0);
+    if(y0<-1||y0>=size.y) continue;
+    for(int i=0;i<u_k;i++){
+      float x=texelFetch(u_x,ivec2(p.x+i,0),0).r; int x0=int(floor(x)); float u=x-float(x0);
+      s+=mix(mix(px(ivec2(x0,y0)),px(ivec2(x0+1,y0)),u),mix(px(ivec2(x0,y0+1)),px(ivec2(x0+1,y0+1)),u),v);
+    } }
+  o=s/float(u_k*u_k);
+}"""
 LINE_V = """
 #version 330
 uniform mat4 u_vp; in vec3 in_pos; in vec3 in_col; out vec3 c;
@@ -73,9 +90,47 @@ def sprite_rule(name):
 
 
 def _set(prog, **kw):
+    names = prog.extra
+    if names is None:  # `k in prog` は毎回全体を走査して遅いので、名前の表を作っておく
+        names = prog.extra = {k: prog[k] for k in prog}
     for k, v in kw.items():
-        if k in prog:  # 最適化で消えた uniform は無視
-            prog[k].value = v
+        if k in names:  # 最適化で消えた uniform は無視
+            names[k].value = v
+
+
+class Atlas:
+    """cols×rows 個のコマを GPU 上で敷き詰めておき、最後に 1 回で読み出す"""
+
+    def __init__(self, renderer, cell, cols, rows, k):
+        self.r, self.cell, self.cols, self.rows, self.k = renderer, cell, cols, rows, k
+        c = renderer.ctx
+        self.tex = c.texture((cell * cols, cell * rows), 4, dtype="f4")
+        self.fbo = c.framebuffer([self.tex])
+        self.fbo.clear()
+        self.maps = [c.texture((cell * k, 1), 1, dtype="f4") for _ in "xy"]
+
+    def put(self, col, row, image, xs, ys):
+        """image: render(read=False) のテクスチャか RGBA 配列。xs, ys: 出力 cell*k 点ごとの読み取り座標 (画素)"""
+        r, c = self.r, self.cell
+        if isinstance(image, np.ndarray):
+            image = r.upload(image)
+        for t, v in zip(self.maps, (xs, ys)):
+            t.write(np.asarray(v, "f4").tobytes())
+        self.fbo.use()
+        self.fbo.viewport = at = (col * c, row * c, c, c)
+        r.ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND | moderngl.CULL_FACE)
+        for i, t in enumerate((image, *self.maps)):
+            t.use(i)
+        _set(r.cell, u_src=0, u_x=1, u_y=2, u_k=self.k, u_at=at[:2])
+        r.cell_quad.render(moderngl.TRIANGLES, vertices=3)
+
+    def read(self):
+        """(rows, cols, cell, cell, 4) の乗算済み float32。GPU 側は解放する"""
+        c = self.cell
+        a = np.frombuffer(self.tex.read(), "f4").reshape(self.rows, c, self.cols, c, 4).swapaxes(1, 2)
+        for o in (self.fbo, self.tex, *self.maps):
+            o.release()
+        return a
 
 
 class Renderer:
@@ -85,6 +140,9 @@ class Renderer:
         self.prog = c.program(VERT, FRAG)
         self.post = c.program(QUAD, POST)
         self.quad = c.vertex_array(self.post, [])
+        self.cell = c.program(QUAD, CELL)
+        self.cell_quad = c.vertex_array(self.cell, [])
+        self.uploaded = None
         self.line = c.program(LINE_V, LINE_F)
         self.white = c.texture((1, 1), 4, b"\xff" * 4)
         self.model = None
@@ -107,7 +165,7 @@ class Renderer:
     def set_model(self, model):
         self._release_model()
         self.model, c = model, self.ctx
-        self.tex, self.tex_src, self._decoded = {}, {}, {}
+        self.tex, self.tex_src = {}, {}
         self.gpu, self.vaos, self._own = {}, [], []
         for g in model.geoms:
             n = len(g.pos)
@@ -115,7 +173,7 @@ class Renderer:
             st = c.buffer(np.c_[g.uv, g.joints, g.weights].astype("f4").tobytes())
             jt = c.texture((3, len(model.joint_matrices(g))), 4, dtype="f4")
             jt.filter = moderngl.NEAREST, moderngl.NEAREST
-            self.gpu[id(g)] = [dyn, jt, None]
+            self.gpu[id(g)] = [dyn, jt, None, None]
             self._own += [dyn, st, jt]
             for p in model.prims:
                 if p.geom is g:
@@ -142,34 +200,34 @@ class Renderer:
         if self.tex_src.get(im) is not src:
             if im in self.tex:
                 self.tex[im].release()
-            a = self._decoded.pop(im, None) or m.image(im)
-            t = self.ctx.texture(a.size, 4, a.tobytes(), internal_format=0x8C43)  # SRGB8_ALPHA8
+            a = m.pixels(im)
+            t = self.ctx.texture(a.shape[1::-1], 4, a, internal_format=0x8C43)  # SRGB8_ALPHA8
             t.build_mipmaps()
             t.filter = moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR
             t.anisotropy = 8
             self.tex[im], self.tex_src[im] = t, src
         return self.tex[im]
 
-    def _preload(self, indices):
-        """未読み込みのテクスチャをまとめて並列に展開する"""
-        m = self.model
-        need = {im for t in indices if t is not None for im in [m.image_of(t)]
-                if im is not None and self.tex_src.get(im) is not m.image_bytes(im)}
-        if len(need) > 1:
-            with ThreadPoolExecutor(4) as ex:
-                self._decoded = dict(zip(need, ex.map(m.image, need)))
+    def upload(self, a):
+        """RGBA 配列を、render(read=False) と同じ向きのテクスチャにする"""
+        if self.uploaded is None or self.uploaded.size != a.shape[1::-1]:
+            self.uploaded = self.ctx.texture(a.shape[1::-1], 4)
+        self.uploaded.write(np.ascontiguousarray(a[::-1]))
+        return self.uploaded
 
     def _update(self):
         m = self.model
         for g in m.geoms:
-            dyn, jt, last = self.gpu[id(g)]
+            dyn, jt, last, world = self.gpu[id(g)]
             w = m.morph_weights(g.mesh)
             key = w.tobytes()
             if key != last:
                 p, n = g.morphed(w)
                 dyn.write(np.c_[p, n].astype("f4").tobytes())
                 self.gpu[id(g)][2] = key
-            jt.write(m.joint_matrices(g)[:, :3].astype("f4").tobytes())
+            if world is not m.world():  # 姿勢が前回と同じなら送り直さない
+                jt.write(m.joint_matrices(g)[:, :3].astype("f4").tobytes())
+                self.gpu[id(g)][3] = m.world()
 
     def _target(self, w, h, ssaa, samples):
         key = w, h, ssaa, samples
@@ -179,13 +237,15 @@ class Renderer:
                     o.release()
             c, s = self.ctx, (w * ssaa, h * ssaa)
             cr, dr = c.renderbuffer(s, 4, samples=samples, dtype="f2"), c.depth_renderbuffer(s, samples=samples)
-            tex, out = c.texture(s, 4, dtype="f2"), c.renderbuffer((w, h), 4)
+            tex, out = c.texture(s, 4, dtype="f2"), c.texture((w, h), 4)
             self.targets[key] = (c.framebuffer([cr], dr), c.framebuffer([tex]), c.framebuffer([out]), tex, cr, dr, out)
         return self.targets[key][:4]
 
     # --- 描画 -------------------------------------------------------------
-    def draw(self, vp, w, h, light, style="mtoon", outline=True, background=None, grid=False, ssaa=1, samples=4):
-        """vp: glTF 座標からクリップ空間への 4x4。(h,w,4) uint8 sRGB (非乗算アルファ) を返す"""
+    def draw(self, vp, w, h, light, style="mtoon", outline=True, background=None, grid=False, ssaa=1, samples=4,
+             read=True):
+        """vp: glTF 座標からクリップ空間への 4x4。(h,w,4) uint8 sRGB (非乗算アルファ) を返す。
+        read=False なら GPU 上のテクスチャを返す (下の行が先頭。次に描くまで有効)"""
         c = self.ctx
         limit = c.info["GL_MAX_RENDERBUFFER_SIZE"]
         while ssaa > 1 and max(w, h) * ssaa > limit:
@@ -211,6 +271,8 @@ class Renderer:
         tex.use(0)
         _set(self.post, u_src=0, u_n=ssaa, u_bg=(*background, 1) if background else (0, 0, 0, 0))
         self.quad.render(moderngl.TRIANGLES, vertices=3)
+        if not read:
+            return final.color_attachments[0]
         a = np.frombuffer(final.read(components=4, alignment=1), np.uint8).reshape(h, w, 4)
         return a[::-1].copy()
 
@@ -229,8 +291,9 @@ class Renderer:
             if style != 1:
                 blend = bool(mt) and mt.alpha_mode == "BLEND"
             items.append((blend, mt.queue if mt else 0, k, p, va, mt, unlit))
-        self._preload([t for x in items if x[5] for t in ([x[5].texture] if style else
-                       [x[5].texture, x[5].shade_texture, x[5].emissive_texture])])
+        m.prefetch([t for x in items if x[5] for t in ([x[5].texture] if style else
+                    [x[5].texture, x[5].shade_texture, x[5].emissive_texture])
+                    if t is not None and self.tex_src.get(m.image_of(t)) is not m.image_bytes(m.image_of(t))])
         items.sort(key=lambda x: x[:3])  # 不透明 -> 半透明、同じ中では renderQueue 順
         for blend, _, _, p, va, mt, unlit in items:
             self.gpu[id(p.geom)][1].use(0)

@@ -121,3 +121,16 @@ def test_bad_file(tmp_path, data):
     (tmp_path / "x.vrm").write_bytes(data)
     with pytest.raises(VrmError):
         Glb.load(tmp_path / "x.vrm")
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "RGB", "P", "L", "I;16"])
+def test_decode_matches_pil(mode):
+    """速い展開経路でも PIL と同じ画素になる"""
+    import io
+
+    from vrmkit.model import decode_rgba
+    a = np.random.RandomState(0).randint(0, 256, (16, 20, 4), np.uint8)
+    im = Image.fromarray(a[..., 0].astype(np.uint16) * 200) if mode == "I;16" else Image.fromarray(a).convert(mode)
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    assert np.array_equal(decode_rgba(b.getvalue()), np.array(Image.open(io.BytesIO(b.getvalue())).convert("RGBA")))

@@ -55,8 +55,8 @@ def iris_tint(st):
         if 'Iris' in m.name: return list(m.color[:3])
     return [1, 1, 1]
 
-def frames(st, variants=tuple(VAR), custom=None, draw=True):
-    """1コマずつ (名前, RGBA, 左右の瞳の位置 0..1) を返す"""
+def frames(st, variants=tuple(VAR), custom=None, draw=True, read=True):
+    """1コマずつ (名前, 画像, 左右の瞳の位置 0..1) を返す"""
     rig.setup(st); ir = iris(st); head_z = st.pos('head')[2]; top0 = st.vertices()[:, 2].max()
     for v in variants:
         head = VAR[v]; top = head_z+(top0-head_z)*head; span = top/FILL
@@ -65,7 +65,7 @@ def frames(st, variants=tuple(VAR), custom=None, draw=True):
             eyes = [(st.world('head') @ p)[:3] for p in ir]
             for d in range(8):
                 rig.camera(st, d*45, span, top*.5+span*.03, 10)
-                yield f'{v}/d{d}_f{f}', rig.render(st, PX, PX) if draw else None, st.project(eyes).tolist()
+                yield f'{v}/d{d}_f{f}', rig.render(st, PX, PX, read) if draw else None, st.project(eyes).tolist()
 
 def options(ap):
     ap.add_argument('src'); ap.add_argument('out')

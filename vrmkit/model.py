@@ -8,6 +8,9 @@ import copy
 import io
 import json
 
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -23,6 +26,19 @@ FINGERS = [s + f + p for s in ("left", "right") for f in ("Thumb", "Index", "Mid
 # 体型スライダー: 表示名 -> 拡大するボーン
 BODY_PARTS = {"全身": ["hips"], "頭": ["head"], "腕": ["leftUpperArm", "rightUpperArm"],
               "手": ["leftHand", "rightHand"], "脚": ["leftUpperLeg", "rightUpperLeg"], "足": ["leftFoot", "rightFoot"]}
+
+
+_pool = ThreadPoolExecutor(4, "decode")
+
+
+def decode_rgba(data):
+    """画像ファイルのバイト列 -> RGBA uint8 配列"""
+    # 普通の PNG は cv2 で開く (GIL を離すので並列に展開できる)。パレットや 16bit などは PIL に任せる
+    if data[:4] == b"\x89PNG" and data[24] == 8 and data[25] in (2, 6) and b"tRNS" not in data[:4096]:
+        a = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+        if a is not None and a.dtype == np.uint8 and a.ndim == 3:
+            return cv2.cvtColor(a, cv2.COLOR_BGRA2RGBA if a.shape[2] == 4 else cv2.COLOR_BGR2RGBA)
+    return np.array(Image.open(io.BytesIO(data)).convert("RGBA"))
 
 
 class Geometry:
@@ -77,7 +93,7 @@ class Model:
         self.raw_morphs = {}   # (mesh, index) -> 値。表情に加算する
         self.body = {}         # BODY_PARTS の名前 -> 倍率
         self.hidden = set()    # 非表示にした (mesh, prim)
-        self.revision = 0      # テクスチャが変わるたびに増える
+        self._decoding = {}    # 画像番号 -> (元のバイト列, 展開中の Future)
         self._floor = float(self.vertices()[:, 1].min())
 
     @property
@@ -376,13 +392,24 @@ class Model:
     def image(self, image):
         return Image.open(io.BytesIO(self.image_bytes(image))).convert("RGBA")
 
+    def prefetch(self, textures):
+        """テクスチャの展開を裏で始めておく。結果は pixels() で受け取る"""
+        for i in {self.image_of(t) for t in textures if t is not None} - {None}:
+            src = self.image_bytes(i)
+            if i not in self._decoding or self._decoding[i][0] is not src:
+                self._decoding[i] = src, _pool.submit(decode_rgba, src)
+
+    def pixels(self, image):
+        src = self.image_bytes(image)
+        old, job = self._decoding.pop(image, (None, None))
+        return job.result() if old is src else decode_rgba(src)
+
     def set_image(self, image, pil):
         b = io.BytesIO()
         pil.convert("RGBA").save(b, "PNG", compress_level=4)
         im = self.json["images"][image]
         im["mimeType"] = "image/png"
         self.glb.views[im["bufferView"]] = b.getvalue()
-        self.revision += 1
 
     # --- 履歴・保存 -------------------------------------------------------
     def snapshot(self):
@@ -396,7 +423,6 @@ class Model:
         self.body, self.hidden = dict(s["body"]), set(s["hidden"])
         for a, b in zip((self.t, self.q, self.s, self.rest_t, self.rest_s), s["arrays"]):
             a[:] = b
-        self.revision += 1
         self.pose_changed()
 
     def save(self, path):

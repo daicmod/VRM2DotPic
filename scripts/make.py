@@ -9,7 +9,7 @@ import shoot, pixelize
 
 def make(st, out, variants, custom=None, progress=None, **kw):
     """読み込み済みの Stage から作る(編集ソフトもこれを呼ぶ)。シートのパスを返す"""
-    return pixelize.convert(shoot.frames(st, variants, custom), out, tint=shoot.iris_tint(st), progress=progress, **kw)
+    return pixelize.convert(st.renderer, shoot.frames(st, variants, custom, read=False), out, tint=shoot.iris_tint(st), progress=progress, **kw)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

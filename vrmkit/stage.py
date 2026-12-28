@@ -18,6 +18,8 @@ _AXES = {"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1)}
 class Stage:
     def __init__(self, model, renderer=None):
         self.model = model if isinstance(model, Model) else Model(model)
+        if renderer is None:  # OpenGL の準備は遅いので、その間にテクスチャを展開しておく
+            self.model.prefetch([m.texture for m in self.model.materials])
         self.renderer = renderer or Renderer()
         self.renderer.set_model(self.model)
         # glTF (Y-up) -> Z-up。1.0 は正面が逆なので 180 度回す
@@ -115,7 +117,7 @@ class Stage:
 
     # --- 描画 -------------------------------------------------------------
     def render(self, w, h, **kw):
-        """(h, w, 4) の RGBA uint8 を返す"""
+        """(h, w, 4) の RGBA uint8 を返す。read=False なら GPU 上のテクスチャのまま返す"""
         kw.setdefault("style", self.style)
         kw.setdefault("outline", self.outline)
         return self.renderer.draw(self.view_projection(w / h) @ self.to_z, w, h, self._dir(self._light), **kw)

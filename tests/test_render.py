@@ -64,3 +64,17 @@ def test_feet_on_ground_while_walking(path, renderer):
         shoot.pose(st, 1, ph)
         low = min(min(st.pos(s + "Foot")[2] - rest[0], st.pos(s + "Toes")[2] - rest[1]) for s in ("left", "right"))
         assert abs(low) < 1e-6
+
+
+def test_two_renderers_do_not_interfere():
+    from vrmkit.render import Renderer
+    a, b = Stage(str(SAMPLE), Renderer()), Stage(str(SAMPLE), Renderer())
+    kw = dict(style="sprite", samples=0)
+    a.renderer.ctx.__enter__()
+    x = shot(a, **kw)
+    a.renderer.ctx.__exit__(None, None, None)
+    b.camera(90, 2, .8)
+    with b.renderer.ctx:
+        shot(b, **kw)
+    with a.renderer.ctx:
+        assert np.array_equal(x, shot(a, **kw))
