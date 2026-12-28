@@ -1,0 +1,792 @@
+package main
+
+// 右側のタブ
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+)
+
+const (
+	tabFace = iota
+	tabPose
+	tabBody
+	tabMaterial
+	tabPixel
+	tabInfo
+)
+
+var boneNames = func() []string {
+	b := strings.Fields("hips spine chest upperChest neck head leftEye rightEye jaw " +
+		"leftShoulder leftUpperArm leftLowerArm leftHand rightShoulder rightUpperArm rightLowerArm rightHand " +
+		"leftUpperLeg leftLowerLeg leftFoot leftToes rightUpperLeg rightLowerLeg rightFoot rightToes")
+	for _, s := range []string{"left", "right"} {
+		for _, f := range []string{"Thumb", "Index", "Middle", "Ring", "Little"} {
+			for _, p := range []string{"Metacarpal", "Proximal", "Intermediate", "Distal"} {
+				b = append(b, s+f+p)
+			}
+		}
+	}
+	return b
+}()
+
+func isFinger(b string) bool { return slices.Index(boneNames, b) >= 25 }
+
+var japanese = map[string]string{"hips": "腰", "spine": "背骨", "chest": "胸", "upperChest": "上胸", "neck": "首", "head": "頭", "jaw": "あご",
+	"Eye": "目", "Shoulder": "肩", "UpperArm": "上腕", "LowerArm": "前腕", "Hand": "手", "UpperLeg": "太もも",
+	"LowerLeg": "すね", "Foot": "足", "Toes": "つま先", "Thumb": "親指", "Index": "人差し指", "Middle": "中指",
+	"Ring": "薬指", "Little": "小指", "Metacarpal": " 付け根", "Proximal": " 1", "Intermediate": " 2", "Distal": " 3"}
+var word = regexp.MustCompile("[A-Z][a-z]+(?:Arm|Leg)?")
+
+func boneLabel(b string) string {
+	if s, ok := japanese[b]; ok {
+		return s
+	}
+	s, rest := "左", strings.TrimPrefix(b, "left")
+	if rest == b {
+		s, rest = "右", strings.TrimPrefix(b, "right")
+	}
+	for _, w := range word.FindAllString(rest, -1) {
+		s += japanese[w]
+	}
+	return s
+}
+
+func (a *app) panel(r rect) {
+	u := a.u
+	old := u.clip
+	u.clip = r
+	defer func() { u.clip = old }()
+	names := []string{"表情", "ポーズ", "体型", "色・質感", "ドット絵", "情報"}
+	tabs := rect{r.x, r.y + 6*u.k, r.w - 8*u.k, math.Round(28 * u.k)}
+	for i, q := range tabs.cols(len(names), 2*u.k) {
+		c := cDim
+		if a.m == nil {
+			c = cOff
+		} else if a.tab == i {
+			c = cText
+			u.box(rect{q.x, q.y + q.h - 3*u.k, q.w, 3 * u.k}, cAccent, 0, 0)
+		} else if u.hot(q) {
+			c = cText
+		}
+		u.center(q, names[i], c)
+		if u.click("tab"+names[i], q) && a.m != nil {
+			a.tab, u.again = i, true
+		}
+	}
+	if a.m == nil {
+		return
+	}
+	top := tabs.h + 14*u.k
+	u.at = rect{r.x + 4*u.k, r.y + top, r.w - 12*u.k, r.h - top - 8*u.k}
+	body := u.at
+	[]func(rect){a.facePanel, a.posePanel, a.bodyPanel, a.materialPanel, a.pixelPanel, a.infoPanel}[a.tab](body)
+}
+
+// 下端に固定する部分の高さを除いた範囲
+func above(r rect, h float64) rect { r.h -= h; return r }
+
+// ---- 表情 ----
+
+func (a *app) facePanel(r rect) {
+	u, m := a.u, a.m
+	foot := math.Round(64 * u.k)
+	end := u.scrollArea("face", above(r, foot))
+	u.heading("表情")
+	for _, n := range m.exprNames {
+		if v, ok := u.slider("expr "+n, n, m.weights[n], 0, 1, 2, true); ok {
+			a.edit("expr " + n)
+			m.weights[n] = v
+		}
+	}
+	c := u.row(28).cols(2, 6*u.k)
+	if u.button("clear face", c[0], "すべて 0 に戻す", true) {
+		a.edit("")
+		clear(m.weights)
+		clear(m.raw)
+	}
+	if u.button("delete face", c[1], "表情を削除…", len(m.exprNames) > 0) {
+		var items []menuItem
+		for _, n := range m.exprNames {
+			items = append(items, menuItem{n, "", false, func() {
+				a.edit("")
+				m.deleteExpression(n)
+				a.say("表情を削除しました: " + n + " (元に戻せます)")
+			}})
+		}
+		u.openMenu(c[1], items)
+	}
+	u.heading("モーフを直接調整")
+	a.filter, _ = u.edit("filter", u.row(26), a.filter, "名前で絞り込み", true)
+	want := strings.ToLower(a.filter)
+	for i, x := range a.morphs {
+		if !strings.Contains(strings.ToLower(x.name), want) {
+			continue
+		}
+		if v, ok := u.slider("morph "+strconv.Itoa(i), x.name, m.raw[x.id], 0, 1, 2, true); ok {
+			a.edit(fmt.Sprint("morph ", x.id))
+			m.raw[x.id] = v
+		}
+	}
+	end()
+	u.at = rect{r.x, r.y + r.h - foot + 8*u.k, r.w, foot}
+	u.label(u.row(20), "今の顔を表情として登録 (同じ名前があれば上書き)", cDim)
+	q := u.row(28)
+	b := rect{q.x + q.w - 80*u.k, q.y, 80 * u.k, q.h}
+	q.w -= 86 * u.k
+	a.newName, _ = u.edit("new name", q, a.newName, "表情の名前", true)
+	if u.button("register", b, "登録", strings.TrimSpace(a.newName) != "") {
+		a.register(strings.TrimSpace(a.newName))
+	}
+}
+
+func (a *app) register(name string) {
+	a.edit("")
+	a.m.setExpression(name, a.m.currentBinds())
+	clear(a.m.raw)
+	clear(a.m.weights)
+	a.m.weights[name] = 1
+	a.newName = ""
+	a.say("表情を登録しました: " + name)
+}
+
+// ---- ポーズ ----
+
+func (a *app) boneListH() float64 { return math.Max(80*a.u.k, a.screen.h-330*a.u.k) - 6*a.u.k }
+
+func (a *app) posePanel(r rect) {
+	u, m := a.u, a.m
+	q := u.row(0)
+	q.h = a.boneListH() + 6*u.k
+	u.at.y += q.h + 4*u.k
+	if i := u.list("bones", q, len(a.bones), slices.Index(a.bones, a.bone), func(i int, r rect) { u.label(r, boneLabel(a.bones[i]), cText) }); i >= 0 {
+		a.bone = a.bones[i]
+	}
+	node := m.human[a.bone]
+	e := m.relQ(node).euler()
+	if a.euler != nil { // 角度の組は一意でないので、入力した組のままなら保つ
+		p, q := eulerQ(*a.euler), m.relQ(node)
+		if math.Abs(p[0]*q[0]+p[1]*q[1]+p[2]*q[2]+p[3]*q[3]) > 1-1e-9 {
+			e = *a.euler
+		}
+	}
+	for i, n := range []string{"X 回転", "Y 回転", "Z 回転"} {
+		v := e[i]
+		if math.Abs(v) < .05 {
+			v = 0
+		}
+		if v, ok := u.slider("rot"+n, n, v, -180, 180, 1, true); ok {
+			a.stopWalk()
+			a.edit("pose " + a.bone)
+			e[i] = v
+			a.euler = &e
+			m.setRelQ(node, eulerQ(e))
+		}
+	}
+	c := u.row(28).cols(3, 6*u.k)
+	if u.button("bone zero", c[0], "このボーンを戻す", true) {
+		a.stopWalk()
+		a.edit("")
+		m.setRelQ(node, quat{0, 0, 0, 1})
+	}
+	if u.button("pose zero", c[1], "全身を戻す", true) {
+		a.stopWalk()
+		a.edit("")
+		m.reset()
+		a.restartSprings()
+	}
+	if u.button("arms", c[2], "腕を下ろす", true) {
+		a.stopWalk()
+		a.edit("")
+		for i, b := range []string{"rightUpperArm", "leftUpperArm"} {
+			if n, ok := m.human[b]; ok {
+				m.setRelQ(n, quat{0, 0, 0, 1})
+				m.rotate(b, vec3{0, 1, 0}, cfg.ArmDown*float64(1-2*i))
+			}
+		}
+	}
+	c = u.row(28).cols(2, 6*u.k)
+	if u.button("pose open", c[0], "ポーズを開く…", true) {
+		a.later(func() {
+			if f := chooseFile(false, "ポーズを開く", "", "ポーズ", "*.json"); f != "" {
+				a.openPose(f)
+			}
+		})
+	}
+	if u.button("pose save", c[1], "ポーズを保存…", true) {
+		a.later(func() {
+			a.stopWalk()
+			if f := chooseFile(true, "ポーズを保存", "pose.json", "ポーズ", "*.json"); f != "" {
+				if err := saveJSON(f, m.getPose()); err != nil {
+					a.fail("保存できませんでした", err)
+				} else {
+					a.say("保存しました: " + f)
+				}
+			}
+		})
+	}
+	u.para("ポーズは VRM には保存されません (T ポーズで保存する決まりのため)。JSON に保存すると vrmdot --pose で使えます。", cDim)
+}
+
+func (a *app) openPose(path string) {
+	p, err := loadPose(path)
+	if err != nil {
+		a.fail("開けませんでした", err)
+		return
+	}
+	a.stopWalk()
+	a.edit("")
+	a.m.applyPose(p)
+	clear(a.m.weights)
+	for k, v := range p.Expressions {
+		if _, ok := a.m.expr[k]; ok {
+			a.m.weights[k] = v
+		}
+	}
+	a.restartSprings()
+}
+
+// ---- 体型 ----
+
+func (a *app) bodyPanel(rect) {
+	u, m := a.u, a.m
+	for _, p := range bodyParts {
+		v, ok := m.body[p.name]
+		if !ok {
+			v = 1
+		}
+		if v, ok := u.slider("body "+p.name, p.name, v, .5, 2, 2, true); ok {
+			a.stopWalk()
+			a.edit("body " + p.name)
+			m.setBody(p.name, v)
+			a.restartSprings()
+		}
+	}
+	u.gap(4)
+	if u.button("body zero", u.row(28), "すべて 1.0 に戻す", true) {
+		a.stopWalk()
+		a.edit("")
+		clear(m.body)
+		m.setBody("全身", 1)
+		a.restartSprings()
+	}
+	u.gap(4)
+	u.para("足元の高さは自動で合わせます。保存時に頂点と骨へ焼き込むので、他のソフトでも同じ体型で開けます。", cDim)
+}
+
+// ---- 色・質感 ----
+
+type thumbnail struct {
+	stale bool
+	small *pixels
+	shown [3]float64
+	tex   texture
+	objs  group
+}
+
+func (a *app) parts(mat int) (ids []partID) {
+	for _, p := range a.m.prims {
+		if p.material == mat {
+			ids = append(ids, p.id)
+		}
+	}
+	return
+}
+
+func srgb3(c []float64) [3]float64 { return [3]float64{toSRGB(c[0]), toSRGB(c[1]), toSRGB(c[2])} }
+
+func (a *app) colorRow(name string, c [3]float64, set func([3]float64)) {
+	u := a.u
+	r := u.row(26)
+	u.label(r.cut(120*u.k), name, cText)
+	r.x += 6 * u.k
+	r.w -= 6 * u.k
+	v := rgbColor(c)
+	u.box(r, v, 4*u.k, 0)
+	u.box(r, cLine, 4*u.k, 1)
+	t := tone(0xFFFFFFFF)
+	if .3*c[0]+.59*c[1]+.11*c[2] > .5 {
+		t = 0x000000FF
+	}
+	u.center(r, fmt.Sprintf("#%06x", uint32(v>>8)), t)
+	if u.click("color "+name, r) {
+		a.later(func() {
+			if n, ok := chooseColor(c); ok && rgbColor(n) != rgbColor(c) {
+				set(n)
+			}
+		})
+	}
+}
+
+func (a *app) materialPanel(r rect) {
+	u, m := a.u, a.m
+	u.para("チェックを外すと非表示 (保存すると、そのパーツの面は削除されます)", cDim)
+	q := u.row(190)
+	hit := u.list("mats", q, len(m.materials), a.mat, func(i int, r rect) {
+		ids := a.parts(i)
+		shown := len(ids) == 0 || slices.ContainsFunc(ids, func(p partID) bool { return !m.hidden[p] })
+		c := cText
+		if !shown {
+			c = cOff
+		}
+		if u.check("show"+strconv.Itoa(i), r.cut(22*u.k), "", &shown) {
+			a.edit("")
+			for _, p := range ids {
+				if shown {
+					delete(m.hidden, p)
+				} else {
+					m.hidden[p] = true
+				}
+			}
+		}
+		u.label(r, strings.ReplaceAll(m.materials[i].name, " (Instance)", ""), c)
+	})
+	if hit >= 0 {
+		a.mat, a.hsv, a.thumb.stale = hit, [3]float64{0, 1, 1}, true
+	}
+	if a.mat >= len(m.materials) {
+		return
+	}
+	rest := rect{u.at.x, u.at.y, u.at.w, r.y + r.h - u.at.y}
+	defer u.scrollArea("material", rest)()
+	i, x := a.mat, m.materials[a.mat]
+	set := func(field string, v ...float64) {
+		a.edit(fmt.Sprint("mat ", i, field))
+		m.setMaterial(i, field, v...)
+	}
+	color := func(field string) func([3]float64) { return func(c [3]float64) { set(field, c[:]...) } }
+	a.colorRow("基本色", srgb3(x.color[:]), color("color"))
+	if x.mtoon {
+		a.colorRow("陰の色", srgb3(x.shade[:]), color("shade"))
+		a.colorRow("輪郭線の色", srgb3(x.line[:]), color("line"))
+	}
+	for _, s := range []struct {
+		name, field  string
+		v, lo, hi, k float64
+	}{{"輪郭線 mm", "lineWidth", x.lineWidth, 0, 5, .001}, {"透過しきい値", "cutoff", x.cutoff, 0, 1, 1},
+		{"陰の位置", "shift", x.shift, -1, 1, 1}, {"陰の硬さ", "toony", x.toony, 0, 1, 1}} {
+		if v, ok := u.slider(s.field, s.name, s.v/s.k, s.lo, s.hi, 2, s.field == "cutoff" || x.mtoon); ok {
+			set(s.field, v*s.k)
+		}
+	}
+	u.heading("テクスチャ")
+	if x.image < 0 {
+		u.para("テクスチャなし", cDim)
+		return
+	}
+	a.drawThumb(u.row(170), x.image)
+	for k, n := range []string{"色相", "彩度", "明度"} {
+		lo, hi, digits := 0., 3., 2
+		if k == 0 {
+			lo, hi, digits = -180, 180, 0
+		}
+		if v, ok := u.slider("hsv"+n, n, a.hsv[k], lo, hi, digits, true); ok {
+			a.hsv[k] = v
+		}
+	}
+	u.check("both", u.row(22), "陰用テクスチャにも適用", &a.alsoDark)
+	u.check("only", u.row(22), "このマテリアルだけに適用 (共用画像は複製)", &a.only)
+	if u.button("apply", u.row(28), "色調整を適用", a.hsv != [3]float64{0, 1, 1}) {
+		a.applyHSV()
+	}
+	c := u.row(28).cols(2, 6*u.k)
+	if u.button("replace", c[0], "画像を差し替え…", true) {
+		a.later(func() {
+			if f := chooseFile(false, "差し替える画像", "", "画像", "*.png;*.jpg;*.jpeg"); f != "" {
+				a.replaceImage(f)
+			}
+		})
+	}
+	if u.button("export", c[1], "画像を書き出し…", true) {
+		a.later(func() {
+			f := chooseFile(true, "画像を書き出し", x.name+".png", "PNG", "*.png")
+			if f == "" {
+				return
+			}
+			p, err := m.pixelsOf(x.image)
+			if err == nil {
+				err = writePNG(f, p)
+			}
+			if err != nil {
+				a.fail("書き出せませんでした", err)
+			} else {
+				a.say("保存しました: " + f)
+			}
+		})
+	}
+}
+
+func (a *app) drawThumb(r rect, img int) {
+	u, t := a.u, &a.thumb
+	if t.stale {
+		t.stale, t.small, t.shown = false, nil, [3]float64{-999}
+		if p, err := a.m.pixelsOf(img); err == nil {
+			t.small = p.shrink(256)
+		}
+	}
+	if t.small == nil {
+		u.center(r, "画像を読めません", cDim)
+		return
+	}
+	if t.shown != a.hsv {
+		t.shown = a.hsv
+		t.objs.release()
+		back := recordTo(&t.objs)
+		p := t.small.adjust(a.hsv[0], a.hsv[1], a.hsv[2])
+		t.tex = newTexture(p.w, p.h, rgba8, rgbaFmt, ubyteT, linearF, unsafe.Pointer(&p.rgba[0]))
+		back()
+	}
+	k := math.Min(r.w/float64(t.tex.w), r.h/float64(t.tex.h))
+	w, h := float64(t.tex.w)*k, float64(t.tex.h)*k
+	q := rect{r.x + (r.w-w)/2, r.y + (r.h-h)/2, w, h}
+	u.box(q, 0x5A6E5AFF, 0, 0)
+	u.image(t.tex, q, 0, 0, 1, 1)
+}
+
+// 編集対象の画像番号。基本テクスチャが先頭
+func (a *app) targets() []int {
+	x := a.m.materials[a.mat]
+	out := []int{x.image}
+	if a.alsoDark && x.mtoon && x.shadeImg >= 0 && x.shadeImg != x.image {
+		// 1x1 などのダミー画像や共用の白画像には触らない
+		if p, err := a.m.pixelsOf(x.shadeImg); err == nil && min(p.w, p.h) > 8 {
+			out = append(out, x.shadeImg)
+		}
+	}
+	return out
+}
+
+func (a *app) changeImages(f func(*pixels) *pixels) error {
+	m := a.m
+	images := a.targets()
+	var made []*pixels
+	for _, i := range images {
+		p, err := m.pixelsOf(i)
+		if err != nil {
+			return err
+		}
+		made = append(made, f(p))
+	}
+	a.edit("")
+	for k, i := range images {
+		if a.only {
+			i = m.isolate(a.mat, i)
+		}
+		m.images[i] = made[k]
+	}
+	a.hsv = [3]float64{0, 1, 1}
+	a.changed()
+	return nil
+}
+
+func (a *app) applyHSV() {
+	h := a.hsv
+	if err := a.changeImages(func(p *pixels) *pixels { return p.adjust(h[0], h[1], h[2]) }); err != nil {
+		a.say("画像を読めません: " + err.Error())
+	}
+}
+
+func (a *app) replaceImage(path string) {
+	p, err := readImage(path)
+	if err == nil {
+		err = a.changeImages(func(*pixels) *pixels { return p })
+	}
+	if err != nil {
+		a.fail("差し替えられませんでした", err)
+	}
+}
+
+// ---- ドット絵 ----
+
+type sheet struct {
+	name string
+	tex  texture
+	objs *group
+}
+
+func (a *app) pixelPanel(r rect) {
+	u := a.u
+	defer u.scrollArea("pixel", r)()
+	line := func(name string) rect {
+		q := u.row(26)
+		u.label(q.cut(64*u.k), name, cText)
+		return q
+	}
+	option := func(q rect, key, name string) {
+		v := a.opts[key]
+		if u.check("opt"+key, q, name, &v) {
+			a.opts[key] = v
+		}
+	}
+	c := line("頭身").cols(2, 6*u.k)
+	option(c[0], "normal", "通常頭身")
+	option(c[1], "chibi", "ちび")
+	for i, q := range line("身長").cols(3, 6*u.k) {
+		n := []string{"48", "64", "96"}[i]
+		option(q, n, n+"px")
+	}
+	a.colors, _ = u.slider("colors", "色数", a.colors, 6, 64, 0, true)
+	option(u.row(24), "pose", "待機コマに今のポーズを使う")
+	option(u.row(24), "noeyes", "目のドットを描かない (目を閉じた表情用)")
+	q := line("出力先")
+	b := rect{q.x + q.w - 34*u.k, q.y, 34 * u.k, q.h}
+	q.w -= 40 * u.k
+	a.out, _ = u.edit("out", q, a.out, "フォルダ", true)
+	if u.button("browse", b, "…", true) {
+		a.later(func() {
+			if d := chooseFolder("出力先のフォルダ"); d != "" {
+				a.out = d
+			}
+		})
+	}
+	s := "▸ 動きと塗りの調整"
+	if a.detail {
+		s = "▾ 動きと塗りの調整"
+	}
+	if q := u.row(24); u.click("detail", q) {
+		a.detail = !a.detail
+		u.again = true
+	} else {
+		c := cDim
+		if u.hot(q) {
+			c = cText
+		}
+		u.label(q, s, c)
+	}
+	if a.detail {
+		a.settingsPanel()
+	}
+	u.gap(4)
+	c = u.row(34).cols(2, 6*u.k)
+	if u.toggle("shoot", c[0], "ドット絵を書き出す", !a.busy, !a.busy) {
+		a.busy, a.status, u.again = true, "書き出し中…", true
+		a.w.later(func() { a.w.frame(); a.guard(a.shoot); a.busy = false })
+	}
+	if u.button("explore", c[1], "出力先を開く", isDir(a.out)) {
+		openInExplorer(a.out)
+	}
+	u.para(a.status, cDim)
+	if len(a.sheets) == 0 {
+		return
+	}
+	c = u.row(28).cols(2, 6*u.k)
+	if u.button("sheet", c[0], a.sheets[a.sheet].name+"  ▾", true) {
+		var items []menuItem
+		for i, s := range a.sheets {
+			items = append(items, menuItem{s.name, "", i == a.sheet, func() { a.sheet = i }})
+		}
+		u.openMenu(c[0], items)
+	}
+	dirName := func(d int) string {
+		if d == 8 {
+			return "8 方向すべて"
+		}
+		return fmt.Sprintf("%d°", d*45)
+	}
+	if u.button("dir", c[1], dirName(a.dir)+"  ▾", true) {
+		var items []menuItem
+		for d := 0; d <= 8; d++ {
+			items = append(items, menuItem{dirName(d), "", d == a.dir, func() { a.dir = d }})
+		}
+		u.openMenu(c[1], items)
+	}
+	a.playSheet(u.row(300))
+}
+
+func isDir(p string) bool { st, err := os.Stat(p); return p != "" && err == nil && st.IsDir() }
+
+func (a *app) settingsPanel() {
+	u := a.u
+	for _, x := range []struct {
+		name   string
+		v      *float64
+		lo, hi float64
+		digits int
+	}{{"歩幅 (度)", &cfg.Stride, 0, 60, 0}, {"膝の曲げ (度)", &cfg.Knee, 0, 100, 0}, {"腕の振り (度)", &cfg.Arm, 0, 80, 0},
+		{"腕を下ろす (度)", &cfg.ArmDown, 0, 90, 0}, {"上半身のひねり", &cfg.Twist, 0, 30, 0}, {"前かがみ (度)", &cfg.Lean, -10, 30, 0},
+		{"ちび: 頭の倍率", &cfg.ChibiHead, 1, 3, 2}, {"ちび: 体の縦", &cfg.ChibiBody, .3, 1, 2}, {"陰の広さ", &cfg.ShadeLimit, -1, 1, 2}} {
+		if v, ok := u.slider("cfg"+x.name, x.name, *x.v, x.lo, x.hi, x.digits, true); ok {
+			*x.v = v
+		}
+	}
+	a.colorRow("陰に掛ける色", srgb3(cfg.Shade[:]), func(c [3]float64) { cfg.Shade = [3]float64{toLinear(c[0]), toLinear(c[1]), toLinear(c[2])} })
+	l := cfg.Line
+	a.colorRow("縁取りの色", [3]float64{float64(l[0]) / 255, float64(l[1]) / 255, float64(l[2]) / 255}, func(c [3]float64) {
+		for i := range c {
+			cfg.Line[i] = uint8(math.Round(c[i] * 255))
+		}
+	})
+	c := u.row(28).cols(3, 6*u.k)
+	if u.button("cfg reset", c[0], "標準に戻す", cfg != defaults) {
+		cfg = defaults
+	}
+	if u.button("cfg open", c[1], "設定を開く…", true) {
+		a.later(func() {
+			if f := chooseFile(false, "設定を開く", "", "設定", "*.json"); f != "" {
+				if err := loadSettings(f); err != nil {
+					a.fail("開けませんでした", err)
+				}
+			}
+		})
+	}
+	if u.button("cfg save", c[2], "設定を保存…", true) {
+		a.later(func() {
+			if f := chooseFile(true, "設定を保存", "settings.json", "設定", "*.json"); f != "" {
+				if err := saveJSON(f, cfg); err != nil {
+					a.fail("保存できませんでした", err)
+				}
+			}
+		})
+	}
+	u.para("「歩行プレビュー」と「ドット絵用の陰影」で確認できます。保存した設定は vrmdot --config で使えます。", cDim)
+}
+
+// 編集中の状態をそのまま撮影する
+func (a *app) shoot() {
+	m := a.m
+	o := options{out: strings.TrimSpace(a.out), colors: int(a.colors), eyes: !a.opts["noeyes"]}
+	for _, v := range []string{"normal", "chibi"} {
+		if a.opts[v] {
+			o.variants = append(o.variants, v)
+		}
+	}
+	for _, h := range []int{48, 64, 96} {
+		if a.opts[strconv.Itoa(h)] {
+			o.sizes = append(o.sizes, h)
+		}
+	}
+	if len(o.variants) == 0 || len(o.sizes) == 0 || o.out == "" {
+		a.status = "頭身・身長・出力先を指定してください"
+		return
+	}
+	a.stopWalk()
+	begin := time.Now()
+	keep := [3]any{slices.Clone(m.t), slices.Clone(m.q), slices.Clone(m.s)}
+	defer func() {
+		a.putPose(keep)
+		a.restartSprings()
+	}()
+	a.status = "失敗しました"
+	var custom *pose
+	if a.opts["pose"] {
+		custom = m.getPose()
+	}
+	for _, j := range a.springJoints() {
+		m.q[j] = m.restQ[j]
+	}
+	wait, err := capture(a.r, m, o, custom, func(string) {})
+	var paths []string
+	if err == nil {
+		paths, err = wait()
+	}
+	if err != nil {
+		a.status = "失敗しました: " + err.Error()
+		return
+	}
+	a.status = fmt.Sprintf("完了 (%.1f 秒): %s", time.Since(begin).Seconds(), o.out)
+	if err := a.loadSheets(paths); err != nil {
+		a.status = "シートを読めません: " + err.Error()
+	}
+}
+
+func (a *app) springJoints() (out []int) {
+	if a.springs != nil {
+		for _, j := range a.springs.joints {
+			out = append(out, j.node)
+		}
+	}
+	return
+}
+
+func (a *app) loadSheets(paths []string) error {
+	last := ""
+	if a.sheet < len(a.sheets) {
+		last = a.sheets[a.sheet].name
+	}
+	for _, s := range a.sheets {
+		s.objs.release()
+	}
+	a.sheets, a.sheet = nil, 0
+	for i, f := range paths {
+		p, err := readImage(f)
+		if err != nil {
+			return err
+		}
+		s := sheet{name: filepath.Base(f), objs: new(group)}
+		back := recordTo(s.objs)
+		s.tex = newTexture(p.w, p.h, rgba8, rgbaFmt, ubyteT, nearest, unsafe.Pointer(&p.rgba[0]))
+		back()
+		a.sheets = append(a.sheets, s)
+		if s.name == last {
+			a.sheet = i
+		}
+	}
+	return nil
+}
+
+func (a *app) playSheet(r rect) {
+	u, t := a.u, a.sheets[a.sheet].tex
+	u.box(r, 0x5A6E5AFF, 4*u.k, 0)
+	frame := int(time.Now().UnixMilli()/110)%8 + 1 // 1..8 が歩き
+	cell := t.h / 8
+	cols, rows, first, n := 4, 2, 0, 8
+	if a.dir < 8 {
+		cols, rows, first, n = 1, 1, a.dir, 1
+	}
+	z := math.Max(1, math.Floor(math.Min(r.w/float64(cols*cell), r.h/float64(rows*cell))))
+	if float64(cols*cell) > r.w {
+		z = r.w / float64(cols*cell)
+	}
+	size := float64(cell) * z
+	x0, y0 := math.Round(r.x+(r.w-size*float64(cols))/2), math.Round(r.y+(r.h-size*float64(rows))/2)
+	for k := 0; k < n; k++ {
+		d := first + k
+		q := rect{x0 + float64(k%cols)*size, y0 + float64(k/cols)*size, size, size}
+		w, h := float64(t.w), float64(t.h)
+		c := float64(cell)
+		u.image(t, q, float64(frame)*c/w, float64(d)*c/h, float64(frame+1)*c/w, float64(d+1)*c/h)
+	}
+}
+
+// ---- 情報 ----
+
+func (a *app) infoPanel(r rect) {
+	u, m := a.u, a.m
+	defer u.scrollArea("info", r)()
+	edit, license := m.meta()
+	u.heading("モデル情報")
+	for _, f := range edit {
+		q := u.row(26)
+		u.label(q.cut(130*u.k), f.label, cText)
+		if s, ok := u.edit("meta "+f.key, q, f.value, "", false); ok && s != f.value {
+			a.edit("")
+			m.setMeta(f.key, s)
+		}
+	}
+	u.heading("ライセンス (表示のみ)")
+	for _, f := range license {
+		u.label(u.row(18), f.label, cDim)
+		u.at.x += 12 * u.k
+		u.at.w -= 12 * u.k
+		u.para(f.value, cText)
+		u.at.x -= 12 * u.k
+		u.at.w += 12 * u.k
+	}
+	u.heading("データ")
+	v, tri := "0.x", 0
+	if m.v1 {
+		v = "1.0"
+	}
+	for _, p := range m.prims {
+		tri += len(p.indices) / 3
+	}
+	u.para(fmt.Sprintf("VRM %s / 三角形 %d / 頂点 %d\nノード %d / マテリアル %d / 画像 %d", v, tri, a.verts, len(m.parent), len(m.materials), len(m.j.Images)), cText)
+}

@@ -2,40 +2,13 @@ THIRD-PARTY NOTICES
 ===================
 
 VRMViewer itself is licensed under the MIT License (see LICENSE).
-It uses the third-party software below. None of it is included in this source
-repository; it is installed separately with pip (see requirements.txt). Versions
-are those used during development.
+It has no third-party library dependencies. The executables built from it contain
+the Go runtime and standard library, which are covered by the license below. Keep
+this file with VRMViewer.exe / vrmdot.exe when you redistribute them.
 
-VRMViewer 本体は MIT ライセンスです。以下のライブラリはこのソース一式には含まれず、
-pip で別途インストールされます。
-
-  Component                  Version    License
-  -------------------------  ---------  ------------------------------------------
-  PySide6 Essentials / Qt 6  6.12.1     LGPL-3.0-only (or GPL-2.0 / GPL-3.0 /
-                                        commercial); used here under LGPL-3.0
-  shiboken6                  6.12.1     same as PySide6
-  ModernGL                   5.13.0     MIT
-  glcontext                  3.3.0      MIT
-  NumPy                      2.2.6      BSD-3-Clause
-  OpenCV                     5.1.0      Apache-2.0
-  opencv-python (packaging)  5.1.0.95   MIT
-    bundled FFmpeg                      LGPL-2.1
-  Pillow                     12.3.0     MIT-CMU
-
-The binary packages of NumPy, OpenCV, Pillow and Qt bundle further components with
-their own licenses.
-
-If you redistribute VRMViewer together with these libraries (for example as an
-executable), this file alone is not sufficient. Also include:
-  - the complete license files shipped in the installed packages:
-      numpy-*.dist-info/LICENSE.txt, pillow-*.dist-info/licenses/LICENSE,
-      cv2/LICENSE.txt and cv2/LICENSE-3RD-PARTY.txt
-  - the texts of LGPL-3.0, GPL-3.0 and Apache-2.0, and Qt's own third-party notices
-  - the corresponding source of Qt / PySide6 / FFmpeg, or a compliant way to get it,
-    and keep those libraries replaceable by the user
-
-ライブラリごと配布する場合 (exe 化など) は、このファイルだけでは足りません。上記の
-ライセンス全文とソースの入手手段を添え、Qt などを利用者が差し替えられる形にしてください。
+VRMViewer 本体は MIT ライセンスで、外部ライブラリは使っていません。ビルドした exe には
+Go のランタイムと標準ライブラリが含まれるので、exe を配布するときは LICENSE と
+このファイルを添えてください。
 
 Sample model
 ------------
@@ -43,96 +16,25 @@ Sample model
 the MIT License of VRMViewer. Its own terms are embedded in the file:
 https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow
 
-
 ================================================================================
-PySide6 Essentials, shiboken6, Qt 6
-================================================================================
-
-Copyright (C) The Qt Company Ltd. and other contributors.
-Used, unmodified, under the GNU Lesser General Public License version 3.
-
-License texts: https://www.gnu.org/licenses/lgpl-3.0.txt
-               https://www.gnu.org/licenses/gpl-3.0.txt
-Source code:   https://code.qt.io/cgit/pyside/pyside-setup.git/
-               https://download.qt.io/official_releases/
-
-
-================================================================================
-ModernGL
+Go runtime and standard library (BSD-3-Clause)
 ================================================================================
 
-MIT License
-
-Copyright (c) 2017-2024 Szabolcs Dombi, Einar Forselv
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-================================================================================
-glcontext
-================================================================================
-
-MIT License
-
-Copyright (c) 2021 ModernGL Contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-================================================================================
-NumPy
-================================================================================
-
-Copyright (c) 2005-2024, NumPy Developers.
-All rights reserved.
+Copyright (c) 2009 The Go Authors. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
 met:
 
-    * Redistributions of source code must retain the above copyright
-       notice, this list of conditions and the following disclaimer.
-
-    * Redistributions in binary form must reproduce the above
-       copyright notice, this list of conditions and the following
-       disclaimer in the documentation and/or other materials provided
-       with the distribution.
-
-    * Neither the name of the NumPy Developers nor the names of any
-       contributors may be used to endorse or promote products derived
-       from this software without specific prior written permission.
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
@@ -145,87 +47,3 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-
-================================================================================
-OpenCV
-================================================================================
-
-Licensed under the Apache License, Version 2.0.
-
-License text: https://www.apache.org/licenses/LICENSE-2.0
-Source code:  https://github.com/opencv/opencv
-
-
-================================================================================
-opencv-python (packaging scripts)
-================================================================================
-
-MIT License
-
-Copyright (c) Olli-Pekka Heinisuo
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-================================================================================
-FFmpeg (bundled in opencv-python)
-================================================================================
-
-Licensed under the GNU Lesser General Public License version 2.1.
-VRMViewer does not use its functions.
-
-License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
-Source code:  https://ffmpeg.org/
-
-
-================================================================================
-Pillow
-================================================================================
-
-The Python Imaging Library (PIL) is
-
-    Copyright © 1997-2011 by Secret Labs AB
-    Copyright © 1995-2011 by Fredrik Lundh and contributors
-
-Pillow is the friendly PIL fork. It is
-
-    Copyright © 2010 by Jeffrey 'Alex' Clark and contributors
-
-Like PIL, Pillow is licensed under the open source MIT-CMU License:
-
-By obtaining, using, and/or copying this software and/or its associated
-documentation, you agree that you have read, understood, and will comply
-with the following terms and conditions:
-
-Permission to use, copy, modify and distribute this software and its
-documentation for any purpose and without fee is hereby granted,
-provided that the above copyright notice appears in all copies, and that
-both that copyright notice and this permission notice appear in supporting
-documentation, and that the name of Secret Labs AB or the author not be
-used in advertising or publicity pertaining to distribution of the software
-without specific, written prior permission.
-
-SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
-SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
-IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR ANY SPECIAL,
-INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
-OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.
