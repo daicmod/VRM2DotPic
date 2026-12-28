@@ -75,60 +75,6 @@ func loadPose(path string) (*pose, error) {
 	return p, nil
 }
 
-var X, Y, Z = vec3{1, 0, 0}, vec3{0, 1, 0}, vec3{0, 0, 1}
-var feet = []string{"leftFoot", "leftToes", "rightFoot", "rightToes"}
-
-// ph < 0 で待機、0..2π で歩き。custom は待機に使うポーズ
-func setPose(m *model, head, ph float64, custom *pose) {
-	m.reset()
-	rest := map[string]float64{}
-	for _, n := range feet {
-		if _, ok := m.bone(n); ok {
-			rest[n] = m.posOf(n)[2]
-		}
-	}
-	if ph < 0 && custom != nil {
-		m.applyPose(custom)
-	} else {
-		amp := 1.
-		if ph < 0 {
-			amp, ph = 0, 0
-		}
-		s0 := math.Sin(ph) * amp
-		chest := "chest"
-		if _, ok := m.bone("upperChest"); ok {
-			chest = "upperChest"
-		}
-		m.rotate("spine", X, -cfg.Lean*amp)
-		m.rotate(chest, Z, -cfg.Twist*s0)
-		m.rotate("neck", Z, cfg.Twist*s0)
-		for i, s := range []string{"right", "left"} {
-			sg := -1.
-			if m.posOf(s + "UpperArm")[0] > 0 {
-				sg = 1
-			}
-			p := (ph + float64(i)*math.Pi) * amp
-			t := cfg.Stride*math.Sin(p)*amp + 3*amp
-			k := -(6 + cfg.Knee*math.Max(0, math.Cos(p))) * amp
-			toe := (12*math.Max(0, math.Sin(p)) - 22*math.Max(0, -math.Sin(p))) * amp
-			m.rotate(s+"UpperLeg", X, t)
-			m.rotate(s+"LowerLeg", X, k)
-			m.rotate(s+"Foot", X, toe-t-k)
-			m.rotate(s+"UpperArm", Y, cfg.ArmDown*sg)
-			m.rotate(s+"UpperArm", X, -cfg.Arm*math.Sin(p)*amp)
-			m.rotate(s+"LowerArm", X, 18*amp+4)
-		}
-	}
-	h := m.human["head"]
-	m.s[h] = m.restS[h].scale(head)
-	m.dirty = true
-	low := math.Inf(1) // 低いほうの足を地面に合わせる
-	for n, z := range rest {
-		low = math.Min(low, m.posOf(n)[2]-z)
-	}
-	m.move("hips", vec3{0, 0, -low})
-}
-
 // 左右の瞳の中心を、頭ボーンのローカル座標で返す
 func iris(m *model) (out [2]vec3, err error) {
 	m.reset()
@@ -244,9 +190,9 @@ func load(path string, lap func(string)) (l loaded) {
 // 撮影する。減色などの仕上げは裏で続くので、返した関数で完了を待つ。
 // r には m を設定しておくこと。m のポーズは変わったまま残る
 func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (wait func() ([]string, error), err error) {
-	temp := new(group)
-	defer recordTo(temp)()
-	defer temp.release()
+	defer func() { m.overlay = nil }()
+	heads, _ := m.proportion()
+	a.bigHead = heads < 4
 	a.tint, a.line = [3]float64{1, 1, 1}, cfg.Line
 	for _, x := range m.materials {
 		if strings.Contains(x.name, "Iris") {
@@ -270,63 +216,87 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 		path string
 		err  error
 	}
-	results := make([]result, len(a.variants)*len(a.sizes))
+	results := make([]result, len(a.variants)*len(a.motions)*len(a.sizes))
 	wg := new(sync.WaitGroup)
-	for vi, v := range a.variants {
+	at := 0
+	for _, v := range a.variants {
 		head := 1.
 		if v == "chibi" {
 			head = cfg.ChibiHead
 		}
 		top := headZ + (top0-headZ)*head
-		span := top / fill
-		var sh shape
-		atlases := make([]*atlas, len(a.sizes))
-		for i, H := range a.sizes {
-			if atlases[i], err = newAtlas(cellOf[H]); err != nil {
+		colors := map[int]*sharedPalette{} // 同じ大きさのシートは、どの動きでも同じ色を使う
+		for _, H := range a.sizes {
+			colors[H] = &sharedPalette{ready: make(chan bool)}
+		}
+		for mi, mo := range a.motions {
+			err := func() error {
+				temp := new(group)
+				defer recordTo(temp)()
+				defer temp.release()
+				span, middle := top/fill, 0.
+				middle = top*.5 + span*.03
+				if mo != walk { // 跳んだり腕を上げたりしても切れないよう、上を広めに写す
+					low := middle - span/2
+					span *= 1.3
+					middle = low + span/2
+				}
+				var sh shape
+				atlases := make([]*atlas, len(a.sizes))
+				for i, H := range a.sizes {
+					var err error
+					if atlases[i], err = newAtlas(cellOf[H], a.frames+1); err != nil {
+						return err
+					}
+				}
+				for f := 0; f <= a.frames; f++ {
+					setPose(m, head, mo, float64(f-1)/float64(a.frames), custom) // f=0 は負 = 待機
+					r.upload()
+					w := m.worldOf("head")
+					for d := 0; d < 8; d++ {
+						cam := view{az: float64(d * 45), elev: 10, height: span, target: vec3{0, 0, middle}}
+						r.vp, r.light = cam.matrix(1), cam.light()
+						r.draw()
+						var eyes [2][2]float64
+						for i := range ir {
+							p := r.vp.point(w.point(ir[i]))
+							eyes[i] = [2]float64{p[0]*.5 + .5, .5 - p[1]*.5}
+						}
+						if f == 0 && d == 0 {
+							var err error
+							if sh, err = newShape(v, r.readFrame(), eyes); err != nil {
+								return err
+							}
+						}
+						for i, H := range a.sizes {
+							xs, ys, marks := sh.place(eyes, H)
+							if f+d > 0 {
+								xs = nil // 横方向は全コマ共通
+							}
+							atlases[i].marks[f][d] = marks
+							r.put(atlases[i], f, d, xs, ys)
+						}
+					}
+				}
+				lap(v + " " + mo.name + " の描画命令")
+				for i, H := range a.sizes {
+					data, slot := atlases[i].read(), at
+					at++
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						p, err := build(v, H, mo, data, atlases[i].marks, a, colors[H], mi == 0)
+						results[slot] = result{p, err}
+						lap(fmt.Sprintf("  仕上げ %s %s %d", v, mo.name, H))
+					}()
+				}
+				lap(v + " " + mo.name + " の読み出し")
+				return nil
+			}()
+			if err != nil {
 				return nil, err
 			}
 		}
-		for f := 0; f < 9; f++ {
-			ph := float64(f-1) / 8 * 2 * math.Pi // f=0 は負 = 待機
-			setPose(m, head, ph, custom)
-			r.upload()
-			w := m.worldOf("head")
-			for d := 0; d < 8; d++ {
-				cam := view{az: float64(d * 45), elev: 10, height: span, target: vec3{0, 0, top*.5 + span*.03}}
-				r.vp, r.light = cam.matrix(1), cam.light()
-				r.draw()
-				var eyes [2][2]float64
-				for i := range ir {
-					p := r.vp.point(w.point(ir[i]))
-					eyes[i] = [2]float64{p[0]*.5 + .5, .5 - p[1]*.5}
-				}
-				if f == 0 && d == 0 {
-					if sh, err = newShape(v, r.readFrame(), eyes); err != nil {
-						return nil, err
-					}
-				}
-				for i, H := range a.sizes {
-					xs, ys, marks := sh.place(eyes, H)
-					if f+d > 0 {
-						xs = nil // 横方向は全コマ共通
-					}
-					atlases[i].marks[f][d] = marks
-					r.put(atlases[i], f, d, xs, ys)
-				}
-			}
-		}
-		lap(v + " の描画命令")
-		for i, H := range a.sizes {
-			data := atlases[i].read()
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				p, err := build(v, H, data, &atlases[i].marks, a)
-				results[vi*len(a.sizes)+i] = result{p, err}
-				lap(fmt.Sprintf("  仕上げ %s %d", v, H))
-			}()
-		}
-		lap(v + " の読み出し")
 	}
 	if e := glGetError.call(); e != 0 {
 		return nil, fmt.Errorf("OpenGL エラー 0x%x", e)

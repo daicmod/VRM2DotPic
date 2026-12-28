@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strings"
 )
@@ -150,6 +149,8 @@ type material struct {
 type geometry struct {
 	mesh, node, skin int
 	pos, nrm, uv     []float32
+	basePos, baseNrm []float32 // ファイルに書かれている値 (体型の変更前)
+	warp             []mat4    // 体型の変更で頂点の周りがどう伸び縮みしたか。変更なしなら nil
 	joints, weights  []float32
 }
 type prim struct {
@@ -174,6 +175,11 @@ type model struct {
 	exprNames    []string
 	decoding     map[int]chan decoded
 	baseT, baseS []vec3 // ファイルに書かれている値 (体型の変更前)
+	baseIBM      [][]mat4
+	rig          *rig
+	size         []float64          // 体型の変更による骨ごとの倍率。変更なしなら nil
+	version      int                // 頂点を作り直すたびに増える
+	overlay      map[string]float64 // 再生中のモーションが指定する表情
 	v1           bool
 	human        map[string]int
 	names        map[string]int
@@ -200,45 +206,12 @@ func loadModel(path string) (m *model, err error) {
 			m, err = nil, fmt.Errorf("ファイルが壊れています: %v", e)
 		}
 	}()
-	data, err := os.ReadFile(path)
-	if err != nil {
+	if m, err = openGLB(path); err != nil {
 		return nil, err
-	}
-	if len(data) < 20 || string(data[:4]) != "glTF" || binary.LittleEndian.Uint32(data[4:]) != 2 {
-		return nil, errors.New("GLB/VRM ファイルではありません")
-	}
-	m = &model{path: path, decoding: map[int]chan decoded{}, human: map[string]int{}, names: map[string]int{}, expr: map[string]expression{}, weights: map[string]float64{}}
-	var js, blob []byte
-	for at := 12; at+8 <= len(data); {
-		n, kind := int(binary.LittleEndian.Uint32(data[at:])), binary.LittleEndian.Uint32(data[at+4:])
-		if at+8+n > len(data) {
-			return nil, errors.New("ファイルが途中で切れています")
-		}
-		if kind == 0x4E4F534A {
-			js = data[at+8 : at+8+n]
-		} else if kind == 0x004E4942 {
-			blob = data[at+8 : at+8+n]
-		}
-		at += 8 + n
-	}
-	m.js = js
-	if err := json.Unmarshal(js, &m.j); err != nil {
-		return nil, err
-	}
-	for _, e := range m.j.ExtensionsRequired {
-		if e == "KHR_draco_mesh_compression" || e == "EXT_meshopt_compression" {
-			return nil, errors.New("圧縮メッシュには対応していません: " + e)
-		}
-	}
-	if len(m.j.Buffers) > 1 || len(m.j.Buffers) == 1 && m.j.Buffers[0].Uri != "" {
-		return nil, errors.New("外部バッファを参照するファイルには対応していません")
 	}
 	m.v1 = m.j.Extensions.VRMC != nil
 	if !m.v1 && m.j.Extensions.VRM == nil {
 		return nil, errors.New("VRM 拡張が見つかりません")
-	}
-	for _, v := range m.j.BufferViews {
-		m.views = append(m.views, blob[v.ByteOffset:v.ByteOffset+v.ByteLength:v.ByteOffset+v.ByteLength])
 	}
 	m.readNodes()
 	m.readExpressions()
@@ -552,6 +525,7 @@ func (m *model) readMeshes() {
 				}
 				gi = len(m.geoms)
 				seen[key] = gi
+				g.basePos, g.baseNrm = g.pos, g.nrm
 				m.geoms = append(m.geoms, g)
 			}
 			q := prim{geom: gi, material: -1, id: partID{*node.Mesh, pi}}
@@ -582,6 +556,7 @@ func (m *model) readMeshes() {
 		}
 		m.ibm = append(m.ibm, b)
 	}
+	m.baseIBM = m.ibm
 }
 
 // メッシュのモーフごとの定義
@@ -604,6 +579,9 @@ func (m *model) morphWeights(mesh int) []float64 {
 	}
 	for _, name := range m.exprNames { // 足す順番を固定して結果を毎回同じにする
 		v, e := m.weights[name], m.expr[name]
+		if x, ok := m.overlay[name]; ok {
+			v = x
+		}
 		if e.binary {
 			v = math.Floor(v + .5)
 		}
@@ -629,7 +607,7 @@ func (m *model) morphed(g *geometry) (pos, nrm []float32) {
 		if w := float32(v); w > 1e-5 || w < -1e-5 {
 			for key, dst := range map[string][]float32{"POSITION": pos, "NORMAL": nrm} {
 				if a, ok := targets[i][key]; ok {
-					for k, d := range m.read(a) {
+					for k, d := range g.warpDelta(m.read(a), key == "NORMAL") {
 						dst[k] += w * d
 					}
 				}

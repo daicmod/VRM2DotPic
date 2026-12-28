@@ -105,6 +105,7 @@ type geomGPU struct {
 	vbo     uint32 // 位置と法線。表情で変わる
 	joints  texture
 	weights []float64
+	version int
 }
 type texGPU struct {
 	texture
@@ -275,7 +276,8 @@ func (r *renderer) syncTextures(all bool) error {
 func (r *renderer) upload() {
 	for gi := range r.m.geoms {
 		g, q := &r.m.geoms[gi], &r.geoms[gi]
-		if w := r.m.morphWeights(g.mesh); q.weights == nil || !slices.Equal(w, q.weights) {
+		if w := r.m.morphWeights(g.mesh); q.weights == nil || q.version != r.m.version || !slices.Equal(w, q.weights) {
+			q.version = r.m.version
 			q.weights = append(make([]float64, 0, len(w)+1), w...)
 			pos, nrm := r.m.morphed(g)
 			v := make([]float32, 0, len(pos)*2)
@@ -477,11 +479,12 @@ type atlas struct {
 	tex      texture
 	fbo      uint32
 	mapX, mY texture
-	marks    [9][8][2][2]float64
+	cols     int
+	marks    [][8][2][2]float64
 }
 
-func newAtlas(cell int) (*atlas, error) {
-	a := &atlas{cell: cell, tex: newTexture(cell*9, cell*8, rgba32f, rgbaFmt, floatT, nearest, nil)}
+func newAtlas(cell, cols int) (*atlas, error) {
+	a := &atlas{cell: cell, cols: cols, marks: make([][8][2][2]float64, cols), tex: newTexture(cell*cols, cell*8, rgba32f, rgbaFmt, floatT, nearest, nil)}
 	a.mapX = newTexture(cell*scaleK, 1, r32f, redFmt, floatT, nearest, nil)
 	a.mY = newTexture(cell*scaleK, 1, r32f, redFmt, floatT, nearest, nil)
 	var err error
@@ -510,7 +513,7 @@ func (r *renderer) put(a *atlas, col, row int, xs, ys []float32) {
 }
 
 func (a *atlas) read() []float32 {
-	b := make([]float32, a.cell*a.cell*72*4)
+	b := make([]float32, a.cell*a.cell*a.cols*8*4)
 	a.tex.read(floatT, unsafe.Pointer(&b[0]))
 	return b
 }

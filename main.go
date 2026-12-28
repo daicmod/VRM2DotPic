@@ -21,7 +21,8 @@ const usage = `VRM からドット絵の歩行シートを作る
   vrmdot a.vrm b.vrm フォルダ out   一括。out\モデル名 にそれぞれ保存 (*.vrm も可)
 
   指定できること: [--variants normal chibi] [--sizes 48 64 96] [--colors 24]
-                  [--expr 名前=値 ...] [--pose pose.json] [--config 設定.json] [--no-eyes] [--time]`
+                  [--expr 名前=値 ...] [--pose pose.json] [--config 設定.json] [--no-eyes] [--time]
+                  [--motion walk run jump wave idle bow cheer 踊り.vrma ...] [--frames 8]`
 
 type args struct {
 	inputs []string
@@ -34,7 +35,7 @@ type args struct {
 }
 
 func parse(in []string) (a args, err error) {
-	a.colors, a.eyes = 24, true
+	a.colors, a.eyes, a.frames = 24, true, 8
 	key := ""
 	var pos []string
 	for _, s := range in {
@@ -59,6 +60,22 @@ func parse(in []string) (a args, err error) {
 		case key == "--colors":
 			if a.colors, err = strconv.Atoi(s); err != nil {
 				return a, errors.New("--colors は数で指定してください: " + s)
+			}
+			key = ""
+		case key == "--motion":
+			mo, err := findMotion(s)
+			if err != nil {
+				return a, err
+			}
+			for _, x := range a.motions {
+				if x.id == mo.id {
+					return a, errors.New("同じ名前の動きが 2 つあります: " + mo.id)
+				}
+			}
+			a.motions = append(a.motions, mo)
+		case key == "--frames":
+			if a.frames, err = strconv.Atoi(s); err != nil || a.frames < 2 || a.frames > 32 {
+				return a, errors.New("--frames は 2〜32 にしてください: " + s)
 			}
 			key = ""
 		case key == "--expr":
@@ -89,6 +106,9 @@ func parse(in []string) (a args, err error) {
 	}
 	if a.variants == nil {
 		a.variants = []string{"normal", "chibi"}
+	}
+	if a.motions == nil {
+		a.motions = []*motion{walk}
 	}
 	if a.sizes == nil {
 		a.sizes = []int{48, 64, 96}

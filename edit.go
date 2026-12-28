@@ -118,30 +118,32 @@ func (m *model) vrm() obj {
 // ---- 履歴 ----
 
 type snapshot struct {
-	js                 []byte
-	views              [][]byte
-	images             map[int]*pixels
-	weights, body      map[string]float64
-	raw                map[partID]float64
-	hidden             map[partID]bool
-	t, s, restT, restS []vec3
-	q                  []quat
+	js            []byte
+	views         [][]byte
+	images        map[int]*pixels
+	weights, body map[string]float64
+	raw           map[partID]float64
+	hidden        map[partID]bool
+	t, s          []vec3
+	q             []quat
 }
 
 func (m *model) snapshot() *snapshot {
 	return &snapshot{m.js, slices.Clone(m.views), maps.Clone(m.images), maps.Clone(m.weights), maps.Clone(m.body), maps.Clone(m.raw),
-		maps.Clone(m.hidden), slices.Clone(m.t), slices.Clone(m.s), slices.Clone(m.restT), slices.Clone(m.restS), slices.Clone(m.q)}
+		maps.Clone(m.hidden), slices.Clone(m.t), slices.Clone(m.s), slices.Clone(m.q)}
 }
 
 func (m *model) restore(s *snapshot) {
 	m.doc, _ = parseDoc(s.js)
+	shaped := !maps.Equal(m.body, s.body)
 	m.views, m.images, m.weights, m.body, m.raw, m.hidden = slices.Clone(s.views), maps.Clone(s.images), maps.Clone(s.weights),
 		maps.Clone(s.body), maps.Clone(s.raw), maps.Clone(s.hidden)
+	if shaped {
+		m.reshape()
+	}
 	copy(m.t, s.t)
 	copy(m.s, s.s)
 	copy(m.q, s.q)
-	copy(m.restT, s.restT)
-	copy(m.restS, s.restS)
 	m.dirty = true
 	m.rebind()
 }
@@ -422,39 +424,10 @@ func (p *pixels) adjust(hue, sat, val float64) *pixels {
 
 // ---- 体型 ----
 
-var bodyParts = []struct {
-	name  string
-	bones []string
-}{{"全身", []string{"hips"}}, {"頭", []string{"head"}}, {"腕", []string{"leftUpperArm", "rightUpperArm"}},
-	{"手", []string{"leftHand", "rightHand"}}, {"脚", []string{"leftUpperLeg", "rightUpperLeg"}}, {"足", []string{"leftFoot", "rightFoot"}}}
-
 func (m *model) lowest() float64 {
 	z := math.Inf(1)
 	m.eachVertex("", func(v vec3) { z = math.Min(z, v[2]) })
 	return z
-}
-
-// 部位を拡大縮小し、足元の高さを保つ。ポーズは維持する
-func (m *model) setBody(part string, scale float64) {
-	keep := m.getPose()
-	m.body[part] = scale
-	for _, p := range bodyParts {
-		k, ok := m.body[p.name]
-		if !ok {
-			k = 1
-		}
-		for _, b := range p.bones {
-			if i, ok := m.human[b]; ok {
-				m.restS[i] = m.baseS[i].scale(k)
-			}
-		}
-	}
-	h := m.human["hips"]
-	m.restT[h] = m.baseT[h]
-	m.reset()
-	m.move("hips", vec3{0, 0, m.floor - m.lowest()})
-	m.restT[h] = m.t[h]
-	m.applyPose(keep)
 }
 
 // ---- ポーズの保存と読み込み ----
@@ -551,11 +524,8 @@ func (m *model) save(path string) error {
 		return err
 	}
 	w := &writer{doc, slices.Clone(m.views)}
-	for _, k := range m.body {
-		if math.Abs(k-1) > 1e-6 {
-			m.bake(w)
-			break
-		}
+	if m.isShaped() {
+		m.bake(w)
 	}
 	for id, on := range m.hidden { // 面を潰れた三角形 1 枚にする。番号がずれないので表情などの参照は保たれる
 		if on {
@@ -614,104 +584,46 @@ func (w *writer) write(path string) error {
 	return os.Rename(path+".tmp", path)
 }
 
-// ボーンの倍率を 1 に戻し、見た目が同じになるよう頂点と骨の位置へ移す
+// 体型を変えたあとの頂点と骨の位置を書き込む
 func (m *model) bake(w *writer) {
-	n := len(m.parent)
-	was, now, rot, size := make([]mat4, n), make([]mat4, n), make([]mat4, n), make([]float64, n)
 	for _, i := range m.order {
-		was[i], rot[i] = trs(m.restT[i], m.restQ[i], m.restS[i]), trs(vec3{}, m.restQ[i], vec3{1, 1, 1})
-		d, p := vec3{}, m.parent[i]
-		if p >= 0 {
-			was[i], rot[i] = was[p].mul(was[i]), rot[p].mul(rot[i])
-			d = was[p].point(vec3{}).scale(-1)
-		}
-		at := was[i].point(vec3{})
-		now[i] = rot[i]
-		now[i][0][3], now[i][1][3], now[i][2][3] = at[0], at[1], at[2]
-		if d = at.add(d); p >= 0 {
-			d = rot[p].dirT(d)
-		}
 		o := digObj(w.doc, "nodes", i)
-		o["translation"], o["rotation"] = list(d[:]...), list(m.restQ[i][:]...)
+		o["translation"], o["rotation"] = list(m.restT[i][:]...), list(m.restQ[i][:]...)
 		delete(o, "scale")
 		delete(o, "matrix")
-		size[i] = math.Cbrt(math.Abs(was[i].det()))
-	}
-	vecs := func(data []float32, mats []mat4, f func(a *mat4, v vec3) vec3) []float32 {
-		out := make([]float32, len(data))
-		for i := range mats {
-			v := f(&mats[i], vec3{float64(data[i*3]), float64(data[i*3+1]), float64(data[i*3+2])})
-			for k := range v {
-				out[i*3+k] = float32(v[k])
-			}
-		}
-		return out
 	}
 	for gi := range m.geoms {
 		g := &m.geoms[gi]
-		var jm []mat4
-		if g.skin < 0 {
-			jm = []mat4{now[g.node].inv().mul(was[g.node])}
-		} else {
-			for k, b := range m.j.Skins[g.skin].Joints {
-				jm = append(jm, was[b].mul(m.ibm[g.skin][k]))
+		for _, q := range m.prims {
+			if q.geom != gi {
+				continue
 			}
-		}
-		mats := make([]mat4, len(g.pos)/3)
-		for i := range mats {
-			for k := i * 4; k < i*4+4; k++ {
-				if x := float64(g.weights[k]); x != 0 {
-					for r := 0; r < 4; r++ {
-						for c := 0; c < 4; c++ {
-							mats[i][r][c] += x * jm[int(g.joints[k])][r][c]
-						}
+			x := m.j.Meshes[q.id[0]].Primitives[q.id[1]]
+			w.put(x.Attributes["POSITION"], 3, g.pos)
+			if a, ok := x.Attributes["NORMAL"]; ok {
+				w.put(a, 3, g.nrm)
+			}
+			for _, t := range x.Targets {
+				for _, k := range []string{"POSITION", "NORMAL"} {
+					if a, ok := t[k]; ok {
+						w.put(a, 3, g.warpDelta(m.read(a), k == "NORMAL"))
 					}
 				}
 			}
-		}
-		dir := func(a *mat4, v vec3) vec3 { return a.dir(v) }
-		// 法線の差分は倍率を除いて回転だけ反映する
-		dirN := func(a *mat4, v vec3) vec3 { return a.dir(v).scale(1 / math.Max(math.Cbrt(math.Abs(a.det())), 1e-9)) }
-		var p struct {
-			attrs   map[string]int
-			targets []map[string]int
-		}
-		for _, q := range m.prims {
-			if q.geom == gi {
-				x := m.j.Meshes[q.id[0]].Primitives[q.id[1]]
-				p.attrs, p.targets = x.Attributes, x.Targets
-				break
-			}
-		}
-		w.put(p.attrs["POSITION"], 3, vecs(g.pos, mats, func(a *mat4, v vec3) vec3 { return a.point(v) }))
-		if a, ok := p.attrs["NORMAL"]; ok {
-			w.put(a, 3, vecs(g.nrm, mats, func(a *mat4, v vec3) vec3 {
-				if v = a.dir(v); v.dot(v) < 1e-18 {
-					return v
-				}
-				return v.unit()
-			}))
-		}
-		for _, t := range p.targets {
-			if a, ok := t["POSITION"]; ok {
-				w.put(a, 3, vecs(m.read(a), mats, dir))
-			}
-			if a, ok := t["NORMAL"]; ok {
-				w.put(a, 3, vecs(m.read(a), mats, dirN))
-			}
+			break
 		}
 	}
-	for _, s := range m.j.Skins {
+	for i, s := range m.j.Skins {
 		if s.InverseBindMatrices != nil {
 			var f []float32
-			for _, b := range s.Joints {
-				a := now[b].inv().f32()
+			for _, b := range m.ibm[i] {
+				a := b.f32()
 				f = append(f, a[:]...)
 			}
 			w.put(*s.InverseBindMatrices, 16, f)
 		}
 	}
-	m.scaleSprings(w.doc, size)
+	m.scaleSprings(w.doc, m.size)
 }
 
 // 揺れものの当たり判定なども体型に合わせる

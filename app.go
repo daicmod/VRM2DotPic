@@ -32,9 +32,13 @@ type app struct {
 	ortho         bool
 	style         int
 	outline, grid bool
-	walking       bool
-	walkTime      float64
-	walkPose      [3]any // 歩行プレビュー前の姿勢
+	walking       bool    // 動きを再生中
+	walkTime      float64 // 0..1
+	paused        bool
+	speed         float64
+	motions       []*motion
+	motion        int
+	walkPose      [3]any // 再生前の姿勢
 	springs       *springs
 	lastFrame     time.Time
 	drag          string
@@ -58,6 +62,7 @@ type app struct {
 	verts    int
 	opts     map[string]bool
 	colors   float64
+	frames   float64
 	out      string
 	detail   bool
 	sheets   []sheet
@@ -81,9 +86,9 @@ func newApp(w *window) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &app{u: u, w: w, r: r, outline: true, grid: true, panelW: 460, alsoDark: true, only: true, colors: 24, dir: 8, hsv: [3]float64{0, 1, 1},
-		opts:   map[string]bool{"normal": true, "chibi": true, "48": true, "64": true, "96": true},
-		status: "表示中の体型・色・表情がそのまま反映されます (8 方向 × 待機 1 + 歩き 8)"}
+	a := &app{u: u, w: w, r: r, outline: true, grid: true, speed: 1, motions: slices.Clone(motions), frames: 8, panelW: 460, alsoDark: true, only: true, colors: 24, dir: 8, hsv: [3]float64{0, 1, 1},
+		opts:   map[string]bool{"normal": true, "chibi": true, "48": true, "64": true, "96": true, "motion walk": true},
+		status: "表示中の体型・色・表情がそのまま反映されます (8 方向 × 待機 + 動き)"}
 	w.paint, w.drop = a.safeFrame, a.open
 	a.home()
 	return a, nil
@@ -114,7 +119,7 @@ func (a *app) say(s string) { a.message, a.messageEnd = s, time.Now().Add(5*time
 
 func (a *app) snapshot() *snapshot {
 	s := a.m.snapshot()
-	if a.walking { // 歩行プレビュー中の姿勢は履歴に入れない
+	if a.walking { // 再生中の姿勢は履歴に入れない
 		s.t, s.q, s.s = a.walkPose[0].([]vec3), a.walkPose[1].([]quat), a.walkPose[2].([]vec3)
 	}
 	return s
@@ -184,12 +189,12 @@ func (a *app) changed() {
 func (a *app) startWalk() {
 	m := a.m
 	a.walkPose = [3]any{slices.Clone(m.t), slices.Clone(m.q), slices.Clone(m.s)}
-	a.walking, a.walkTime = true, 0
+	a.walking, a.walkTime, a.paused = true, 0, false
 }
 
 func (a *app) stopWalk() {
 	if a.walking {
-		a.walking = false
+		a.walking, a.m.overlay = false, nil
 		a.putPose(a.walkPose)
 		a.restartSprings()
 	}
@@ -219,8 +224,11 @@ func (a *app) restartSprings() {
 
 func (a *app) animate(dt float64) {
 	if a.walking {
-		a.walkTime += dt
-		setPose(a.m, 1, math.Mod(a.walkTime/.9, 1)*2*math.Pi, nil)
+		mo := a.motions[a.motion]
+		if !a.paused {
+			a.walkTime = math.Mod(a.walkTime+dt*a.speed/mo.seconds, 1)
+		}
+		setPose(a.m, 1, mo, a.walkTime, nil)
 	}
 	if a.springs != nil {
 		a.springs.step(dt)
@@ -258,6 +266,10 @@ func appDir() string {
 }
 
 func (a *app) open(path string) {
+	if isMotionFile(path) {
+		a.openMotion(path)
+		return
+	}
 	if !a.confirm() {
 		return
 	}
@@ -618,7 +630,7 @@ func (a *app) wait() uint32 {
 	case a.u.again || a.walking || a.springs != nil:
 		return 0
 	case a.tab == tabPixel && len(a.sheets) > 0:
-		return 110
+		return 50
 	case a.u.focus != "" || a.message != "":
 		return 500
 	}
@@ -796,7 +808,7 @@ func (a *app) toolbar(r rect) {
 		}
 	}
 	r.cut(8 * u.k)
-	if u.toggle("walk", item("歩行プレビュー"), "歩行プレビュー", a.walking, on) {
+	if u.toggle("walk", item("動きを再生"), "動きを再生", a.walking, on) {
 		if a.walking {
 			a.stopWalk()
 		} else {

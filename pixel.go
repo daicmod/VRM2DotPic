@@ -98,8 +98,8 @@ var gauss = func() (k [9]float32) {
 }()
 
 // 縮小済みの 1 コマ (乗算済み) を切り出し、軽くシャープをかける
-func sharpen(at []float32, size, col, row int) cell {
-	stride := size * 9
+func sharpen(at []float32, size, cols, col, row int) cell {
+	stride := size * cols
 	px4 := func(x, y int) []float32 { o := ((row*size+y)*stride + col*size + x) * 4; return at[o : o+4 : o+4] }
 	x0, y0, x1, y1 := size, size, -1, -1
 	for y := 0; y < size; y++ {
@@ -330,24 +330,41 @@ func kmeans(pts [][3]float32, k int, r *rand.Rand) ([][3]float32, float64) {
 type options struct {
 	out      string
 	variants []string
+	motions  []*motion
+	frames   int // 動きのコマ数 (待機を除く)
 	sizes    []int
 	colors   int
 	eyes     bool
 	tint     [3]float64
 	line     [3]uint8
+	bigHead  bool // モデル自体が低頭身。目を大きく描く
+}
+
+// 最初の動きで選んだ色。ほかの動きはこれを待って使う
+type sharedPalette struct {
+	ready  chan bool
+	once   sync.Once
+	colors [][3]float32
 }
 
 // 減色・縁取り・目の描き込みをしてシートを保存する
-func build(variant string, H int, at []float32, marks *[9][8][2][2]float64, o options) (string, error) {
-	C, line := cellOf[H], rgb(o.line)
-	cells := make([]cell, 72)
+func build(variant string, H int, mo *motion, at []float32, marks [][8][2][2]float64, o options, shared *sharedPalette, first bool) (string, error) {
+	if first {
+		defer shared.once.Do(func() { close(shared.ready) }) // 失敗しても、待っている側を止めない
+	}
+	eyes := variant
+	if o.bigHead {
+		eyes = "chibi"
+	}
+	C, line, cols := cellOf[H], rgb(o.line), len(marks)
+	cells := make([]cell, cols*8)
 	var wg sync.WaitGroup
-	for f := 0; f < 9; f++ {
+	for f := 0; f < cols; f++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for d := 0; d < 8; d++ {
-				cells[f*8+d] = sharpen(at, C, f, d)
+				cells[f*8+d] = sharpen(at, C, cols, f, d)
 			}
 		}()
 	}
@@ -363,7 +380,15 @@ func build(variant string, H int, at []float32, marks *[9][8][2][2]float64, o op
 	if len(lab) == 0 {
 		return "", fmt.Errorf("モデルが画面に映りません")
 	}
-	cen := palette(lab, o.colors-5)
+	if first {
+		shared.colors = palette(lab, o.colors-5)
+		shared.once.Do(func() { close(shared.ready) })
+	}
+	<-shared.ready
+	cen := shared.colors
+	if len(cen) == 0 {
+		return "", fmt.Errorf("色を決められませんでした")
+	}
 	pal := make([]rgb, len(cen))
 	for i := range cen {
 		pal[i] = fromLab(cen[i])
@@ -375,7 +400,7 @@ func build(variant string, H int, at []float32, marks *[9][8][2][2]float64, o op
 		return
 	}
 	dots := map[rune]rgb{'L': lash, 'H': shine, 'I': mix(irisA), 'J': mix(irisB)}
-	im := image.NewNRGBA(image.Rect(0, 0, C*9, C*8))
+	im := image.NewNRGBA(image.Rect(0, 0, C*cols, C*8))
 	base := 0
 	for n, c := range cells {
 		f, d := n/8, n%8
@@ -387,7 +412,7 @@ func build(variant string, H int, at []float32, marks *[9][8][2][2]float64, o op
 		go func() {
 			defer wg.Done()
 			paint(im, c, lab[start:], cen, pal, line, f*C, d*C)
-			w := eyeWidth[variant][H]
+			w := eyeWidth[eyes][H]
 			if w == 0 || !o.eyes || d > 2 && d < 6 {
 				return
 			}
@@ -425,7 +450,11 @@ func build(variant string, H int, at []float32, marks *[9][8][2][2]float64, o op
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(o.out, fmt.Sprintf("%s_%dpx_sheet.png", variant, H))
+	name := fmt.Sprintf("%s_%dpx_sheet.png", variant, H)
+	if mo != walk {
+		name = fmt.Sprintf("%s_%dpx_%s_sheet.png", variant, H, mo.id)
+	}
+	path := filepath.Join(o.out, name)
 	return path, os.WriteFile(path, b, 0o644)
 }
 

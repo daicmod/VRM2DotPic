@@ -18,6 +18,7 @@ import (
 const (
 	tabFace = iota
 	tabPose
+	tabMotion
 	tabBody
 	tabMaterial
 	tabPixel
@@ -65,7 +66,7 @@ func (a *app) panel(r rect) {
 	old := u.clip
 	u.clip = r
 	defer func() { u.clip = old }()
-	names := []string{"表情", "ポーズ", "体型", "色・質感", "ドット絵", "情報"}
+	names := []string{"表情", "ポーズ", "動き", "体型", "色・質感", "ドット絵", "情報"}
 	tabs := rect{r.x, r.y + 6*u.k, r.w - 8*u.k, math.Round(28 * u.k)}
 	for i, q := range tabs.cols(len(names), 2*u.k) {
 		c := cDim
@@ -88,7 +89,7 @@ func (a *app) panel(r rect) {
 	top := tabs.h + 14*u.k
 	u.at = rect{r.x + 4*u.k, r.y + top, r.w - 12*u.k, r.h - top - 8*u.k}
 	body := u.at
-	[]func(rect){a.facePanel, a.posePanel, a.bodyPanel, a.materialPanel, a.pixelPanel, a.infoPanel}[a.tab](body)
+	[]func(rect){a.facePanel, a.posePanel, a.motionPanel, a.bodyPanel, a.materialPanel, a.pixelPanel, a.infoPanel}[a.tab](body)
 }
 
 // 下端に固定する部分の高さを除いた範囲
@@ -256,30 +257,138 @@ func (a *app) openPose(path string) {
 
 // ---- 体型 ----
 
-func (a *app) bodyPanel(rect) {
+func (a *app) bodyPanel(r rect) {
 	u, m := a.u, a.m
-	for _, p := range bodyParts {
-		v, ok := m.body[p.name]
-		if !ok {
-			v = 1
-		}
-		if v, ok := u.slider("body "+p.name, p.name, v, .5, 2, 2, true); ok {
-			a.stopWalk()
-			a.edit("body " + p.name)
-			m.setBody(p.name, v)
-			a.restartSprings()
-		}
-	}
-	u.gap(4)
-	if u.button("body zero", u.row(28), "すべて 1.0 に戻す", true) {
+	defer u.scrollArea("body", r)()
+	change := func(key string, v map[string]float64) {
 		a.stopWalk()
-		a.edit("")
-		clear(m.body)
-		m.setBody("全身", 1)
+		a.edit(key)
+		m.setBodies(v)
 		a.restartSprings()
 	}
+	heads, height := m.proportion()
+	u.heading("頭身")
+	if v, ok := u.slider("heads", "頭身", heads, 1.8, 8.5, 1, true); ok {
+		change("body heads", m.balanceFor(v))
+	}
+	c := u.row(28).cols(5, 4*u.k)
+	for i, p := range []struct {
+		name  string
+		heads float64
+	}{{"2 頭身", 2}, {"2.5", 2.5}, {"3", 3}, {"4.5", 4.5}, {"元の比率", 0}} {
+		if u.button("heads "+p.name, c[i], p.name, true) {
+			if p.heads == 0 {
+				change("", balance(0))
+			} else {
+				change("", m.balanceFor(p.heads))
+			}
+		}
+	}
+	u.para(fmt.Sprintf("%.1f 頭身 / 身長 %.2f m。下の各部分をまとめて動かします。ちびのドット絵は「ドット絵」タブで「通常頭身」を選ぶと、この体型のまま書き出せます。", heads, height), cDim)
+	for _, g := range []string{groupBalance, groupFigure} {
+		u.heading(g)
+		for _, p := range bodyParams {
+			if p.group != g {
+				continue
+			}
+			if v, ok := u.slider("body "+p.name, p.name, m.bodyValue(p.name), p.lo, p.hi, 2, true); ok {
+				change("body "+p.name, map[string]float64{p.name: v})
+			}
+		}
+	}
 	u.gap(4)
-	u.para("足元の高さは自動で合わせます。保存時に頂点と骨へ焼き込むので、他のソフトでも同じ体型で開けます。", cDim)
+	if u.button("body zero", u.row(28), "体型をすべて元に戻す", true) {
+		v := map[string]float64{}
+		for _, p := range bodyParams {
+			v[p.name] = p.plain
+		}
+		change("", v)
+	}
+	u.gap(4)
+	u.para("足元の高さは自動で合わせます。保存時に頂点と骨へ書き込むので、他のソフトでも同じ体型で開けます。服や揺れものも一緒に変わります。", cDim)
+}
+
+// ---- 動き ----
+
+func (a *app) motionPanel(r rect) {
+	u := a.u
+	q := u.row(230)
+	if i := u.list("motions", q, len(a.motions), a.motion, func(i int, r rect) {
+		s := a.motions[i].name
+		if a.motions[i].clip != nil {
+			s += fmt.Sprintf("   (ファイル、%.1f 秒)", a.motions[i].seconds)
+		}
+		u.label(r, s, cText)
+	}); i >= 0 {
+		a.motion = i
+		a.stopWalk()
+		a.startWalk()
+	}
+	mo := a.motions[a.motion]
+	c := u.row(30).cols(2, 6*u.k)
+	if u.toggle("play", c[0], map[bool]string{true: "停止", false: "再生"}[a.walking], a.walking, true) {
+		if a.walking {
+			a.stopWalk()
+		} else {
+			a.startWalk()
+		}
+	}
+	if u.toggle("pause", c[1], "一時停止", a.walking && a.paused, a.walking) {
+		a.paused = !a.paused
+	}
+	if v, ok := u.slider("seek", "位置", a.walkTime, 0, 1, 2, true); ok {
+		if !a.walking {
+			a.startWalk()
+		}
+		a.walkTime, a.paused = v, true
+	}
+	if v, ok := u.slider("speed", "速さ", a.speed, .1, 3, 2, true); ok {
+		a.speed = v
+	}
+	if mo.clip != nil {
+		u.check("travel", u.row(24), "前後左右の移動も再現する", &mo.travel)
+	}
+	if u.button("motion pose", u.row(28), "今の瞬間をポーズにする", a.walking) {
+		p, q := a.m.getPose(), a.m.overlay
+		a.stopWalk()
+		a.edit("")
+		a.m.applyPose(p)
+		for k, v := range q {
+			a.m.weights[k] = v
+		}
+		a.restartSprings()
+	}
+	if u.button("motion open", u.row(28), "モーションファイルを開く…", true) {
+		a.later(func() {
+			if f := chooseFile(false, "モーションを開く", "", "モーション", "*.vrma;*.bvh"); f != "" {
+				a.openMotion(f)
+			}
+		})
+	}
+	u.para("VRM アニメーション (.vrma) と BVH (.bvh) を読めます。画面へのドロップでも開きます。体型や頭身が違っても、骨の向きと腰の高さを合わせて再生します。", cDim)
+	u.para("ドット絵にする動きは「ドット絵」タブで選びます。", cDim)
+}
+
+func (a *app) openMotion(path string) {
+	if a.m == nil {
+		messageBox("モーションを開けません", "先に VRM を開いてください", 0x10)
+		return
+	}
+	mo, err := loadMotion(path)
+	if err != nil {
+		a.fail("開けませんでした", fmt.Errorf("%s\n\n%w", path, err))
+		return
+	}
+	for n, id := 2, mo.id; slices.ContainsFunc(a.motions, func(x *motion) bool { return x.id == mo.id }); n++ {
+		mo.id = fmt.Sprintf("%s_%d", id, n)
+	}
+	mo.name = mo.id
+	a.stopWalk()
+	a.motions = append(a.motions, mo)
+	a.motion, a.tab = len(a.motions)-1, tabMotion
+	a.u.reveal("motions", 220*a.u.k, a.motion)
+	a.startWalk()
+	a.say("モーションを開きました: " + mo.name)
 }
 
 // ---- 色・質感 ----
@@ -507,9 +616,10 @@ func (a *app) replaceImage(path string) {
 // ---- ドット絵 ----
 
 type sheet struct {
-	name string
-	tex  texture
-	objs *group
+	name    string
+	seconds float64 // 1 周の長さ
+	tex     texture
+	objs    *group
 }
 
 func (a *app) pixelPanel(r rect) {
@@ -532,6 +642,16 @@ func (a *app) pixelPanel(r rect) {
 	for i, q := range line("身長").cols(3, 6*u.k) {
 		n := []string{"48", "64", "96"}[i]
 		option(q, n, n+"px")
+	}
+	u.label(u.row(20), "動き (1 つにつき 1 枚ずつ書き出します)", cDim)
+	for i := 0; i < len(a.motions); i += 3 {
+		c := u.row(24).cols(3, 6*u.k)
+		for k, mo := range a.motions[i:min(i+3, len(a.motions))] {
+			option(c[k], "motion "+mo.id, mo.name)
+		}
+	}
+	if v, ok := u.slider("frames", "動きのコマ数", a.frames, 2, 16, 0, true); ok {
+		a.frames = v
 	}
 	a.colors, _ = u.slider("colors", "色数", a.colors, 6, 64, 0, true)
 	option(u.row(24), "pose", "待機コマに今のポーズを使う")
@@ -646,13 +766,13 @@ func (a *app) settingsPanel() {
 			}
 		})
 	}
-	u.para("「歩行プレビュー」と「ドット絵用の陰影」で確認できます。保存した設定は vrmdot --config で使えます。", cDim)
+	u.para("「動きを再生」と「ドット絵用の陰影」で確認できます。保存した設定は vrmdot --config で使えます。", cDim)
 }
 
 // 編集中の状態をそのまま撮影する
 func (a *app) shoot() {
 	m := a.m
-	o := options{out: strings.TrimSpace(a.out), colors: int(a.colors), eyes: !a.opts["noeyes"]}
+	o := options{frames: int(a.frames), out: strings.TrimSpace(a.out), colors: int(a.colors), eyes: !a.opts["noeyes"]}
 	for _, v := range []string{"normal", "chibi"} {
 		if a.opts[v] {
 			o.variants = append(o.variants, v)
@@ -663,8 +783,13 @@ func (a *app) shoot() {
 			o.sizes = append(o.sizes, h)
 		}
 	}
-	if len(o.variants) == 0 || len(o.sizes) == 0 || o.out == "" {
-		a.status = "頭身・身長・出力先を指定してください"
+	for _, x := range a.motions {
+		if a.opts["motion "+x.id] {
+			o.motions = append(o.motions, x)
+		}
+	}
+	if len(o.variants) == 0 || len(o.sizes) == 0 || len(o.motions) == 0 || o.out == "" {
+		a.status = "頭身・身長・動き・出力先を指定してください"
 		return
 	}
 	a.stopWalk()
@@ -692,7 +817,7 @@ func (a *app) shoot() {
 		return
 	}
 	a.status = fmt.Sprintf("完了 (%.1f 秒): %s", time.Since(begin).Seconds(), o.out)
-	if err := a.loadSheets(paths); err != nil {
+	if err := a.loadSheets(paths, o); err != nil {
 		a.status = "シートを読めません: " + err.Error()
 	}
 }
@@ -706,7 +831,7 @@ func (a *app) springJoints() (out []int) {
 	return
 }
 
-func (a *app) loadSheets(paths []string) error {
+func (a *app) loadSheets(paths []string, o options) error {
 	last := ""
 	if a.sheet < len(a.sheets) {
 		last = a.sheets[a.sheet].name
@@ -720,7 +845,7 @@ func (a *app) loadSheets(paths []string) error {
 		if err != nil {
 			return err
 		}
-		s := sheet{name: filepath.Base(f), objs: new(group)}
+		s := sheet{name: filepath.Base(f), seconds: o.motions[i/len(o.sizes)%len(o.motions)].seconds, objs: new(group)}
 		back := recordTo(s.objs)
 		s.tex = newTexture(p.w, p.h, rgba8, rgbaFmt, ubyteT, nearest, unsafe.Pointer(&p.rgba[0]))
 		back()
@@ -735,8 +860,10 @@ func (a *app) loadSheets(paths []string) error {
 func (a *app) playSheet(r rect) {
 	u, t := a.u, a.sheets[a.sheet].tex
 	u.box(r, 0x5A6E5AFF, 4*u.k, 0)
-	frame := int(time.Now().UnixMilli()/110)%8 + 1 // 1..8 が歩き
 	cell := t.h / 8
+	n0 := float64(t.w/cell - 1)
+	_, now := math.Modf(float64(time.Now().UnixMilli()) / 1000 / a.sheets[a.sheet].seconds)
+	frame := int(now*n0) + 1 // 0 は待機
 	cols, rows, first, n := 4, 2, 0, 8
 	if a.dir < 8 {
 		cols, rows, first, n = 1, 1, a.dir, 1

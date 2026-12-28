@@ -259,6 +259,32 @@ func testGUI(t *testing.T, w *window) {
 	if m.body["頭"] < 1.2 {
 		t.Error("体型", m.body)
 	}
+	r.click("heads 2.5")
+	if h, _ := m.proportion(); math.Abs(h-2.5) > .02 {
+		t.Error("頭身", h)
+	}
+	r.slide("body 胸", .8)
+	r.shot("6_chibi")
+	bvh := filepath.Join(dir, "踊り.bvh")
+	must(t, os.WriteFile(bvh, []byte(writeBVH(m, 6, false)), 0o644))
+	w.drop(bvh)
+	r.tick()
+	if a.tab != tabMotion || !a.walking || a.motions[a.motion].name != "踊り" {
+		t.Error("モーションを開く", asked)
+	}
+	r.shot("6_motion")
+	r.click("motions2")
+	r.slide("seek", .5)
+	if a.motions[a.motion].id != "jump" || !a.paused || math.Abs(a.walkTime-.5) > .02 {
+		t.Error("位置", a.walkTime, a.paused)
+	}
+	r.click("motion pose")
+	if a.walking || m.posOf("leftFoot")[2] < .1 {
+		t.Error("ジャンプの瞬間がポーズにならない")
+	}
+	r.click("undo")
+	r.click("tab体型")
+	r.click("heads 元の比率")
 
 	// 材質
 	r.click("tab色・質感")
@@ -297,6 +323,16 @@ func testGUI(t *testing.T, w *window) {
 	r.click("tabドット絵")
 	a.out = filepath.Join(dir, "sheets")
 	q = slices.Clone(m.q)
+	r.click("optmotion jump")
+	r.click("optmotion 踊り")
+	r.slide("frames", 0)
+	r.click("shoot")
+	if len(a.sheets) != 18 || a.sheets[3].tex.w != a.sheets[3].tex.h/8*3 || a.sheets[3].name != "normal_48px_jump_sheet.png" {
+		t.Error("動きごとのシート", len(a.sheets))
+	}
+	r.click("optmotion jump")
+	r.click("optmotion 踊り")
+	r.slide("frames", 6./14)
 	r.click("shoot")
 	if len(a.sheets) != 6 || !strings.HasPrefix(a.status, "完了") {
 		t.Fatal("書き出し", a.status)

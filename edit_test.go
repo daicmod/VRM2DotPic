@@ -130,8 +130,9 @@ func TestBodyIsBakedOnSave(t *testing.T) {
 		a := open(t, path)
 		floor := a.lowest()
 		a.setBody("頭", 1.5)
-		a.setBody("脚", .7)
+		a.setBody("脚の長さ", .7)
 		a.setBody("手", 1.3)
+		a.setBodies(map[string]float64{"胸": .7, "お腹": .5, "お尻": -.5, "ウエスト": .8, "腰幅": 1.2, "肩幅": 1.2, "腕の太さ": 1.4, "首の長さ": .7})
 		if d := a.lowest() - floor; math.Abs(d) > 1e-6 {
 			t.Error("足元がずれた", d)
 		}
@@ -144,11 +145,53 @@ func TestBodyIsBakedOnSave(t *testing.T) {
 		if d := apart(vertices(a), vertices(b)); d > 1e-4 {
 			t.Error("形が変わった", d)
 		}
+		a.weights["Joy"], b.weights["Joy"] = 1, 1
+		if d := apart(vertices(a), vertices(b)); d > 1e-4 {
+			t.Error("表情の形が変わった", d)
+		}
 		a.applyPose(testPose())
 		b.applyPose(testPose())
-		// 複数の骨が引き合う継ぎ目は、倍率の違う行列の混合になるため厳密には一致しない
-		if d := apart(vertices(a), vertices(b)); d > .01 {
+		if d := apart(vertices(a), vertices(b)); d > 1e-4 {
 			t.Error("ポーズを付けると形が変わる", d)
+		}
+	})
+}
+
+func TestBodyParams(t *testing.T) {
+	both(t, func(t *testing.T, path string) {
+		m := open(t, path)
+		plain := vertices(m)
+		for _, p := range bodyParams {
+			for _, v := range []float64{p.lo, p.hi} {
+				m.setBody(p.name, v)
+				x := vertices(m)
+				if d := apart(plain, x); !(d > .003 && d < 3) {
+					t.Error(p.name, v, "変化がおかしい", d)
+				}
+				if d := m.lowest() - m.floor; math.Abs(d) > 1e-6 {
+					t.Error(p.name, v, "足元がずれた", d)
+				}
+				for _, g := range m.geoms {
+					for i := 0; i < len(g.nrm); i += 3 {
+						if l := g.nrm[i]*g.nrm[i] + g.nrm[i+1]*g.nrm[i+1] + g.nrm[i+2]*g.nrm[i+2]; !(l > .9 && l < 1.1 || l == 0) {
+							t.Fatal(p.name, v, "法線", l)
+						}
+					}
+				}
+			}
+			m.setBody(p.name, p.plain)
+			if d := apart(plain, vertices(m)); d != 0 {
+				t.Error(p.name, "元に戻らない", d)
+			}
+		}
+		if h, _ := m.proportion(); h < 5.5 || h > 7.5 {
+			t.Error("見本の頭身", h)
+		}
+		for _, want := range []float64{2, 3, 5, 8} {
+			m.setBodies(m.balanceFor(want))
+			if h, _ := m.proportion(); math.Abs(h-want) > .02 {
+				t.Error("頭身", want, h)
+			}
 		}
 	})
 }
@@ -345,8 +388,8 @@ func TestFeetStayOnGround(t *testing.T) {
 	both(t, func(t *testing.T, path string) {
 		m := open(t, path)
 		f, toe := m.posOf("leftFoot")[2], m.posOf("leftToes")[2]
-		for _, ph := range []float64{-1, 0, 1, 2.5, 4} {
-			setPose(m, 1, ph, nil)
+		for _, ph := range []float64{-1, 0, .16, .4, .64} {
+			setPose(m, 1, walk, ph, nil)
 			low := math.Inf(1)
 			for _, s := range []string{"left", "right"} {
 				low = math.Min(low, math.Min(m.posOf(s + "Foot")[2]-f, m.posOf(s + "Toes")[2]-toe))
@@ -408,7 +451,7 @@ func testRender(t *testing.T) {
 				t.Error("絵がおかしい", style, c, s)
 			}
 		}
-		setPose(m, 2, 1, nil)
+		setPose(m, 2, walk, .16, nil)
 	}
 	if d := gap(shot(a, styleSprite), shot(b, styleSprite)); d > 2 {
 		t.Error("0.x と 1.0 で絵が違う", d)

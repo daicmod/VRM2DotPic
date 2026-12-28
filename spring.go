@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -125,6 +126,16 @@ func newSprings(m *model) *springs {
 			}
 		}
 	}
+	if m.size != nil { // 当たり判定も体型に合わせる
+		for _, j := range s.joints {
+			j.radius *= m.size[j.node]
+			for i, c := range j.colliders {
+				k := m.size[c.node]
+				c.offset, c.tail, c.radius = c.offset.scale(k), c.tail.scale(k), c.radius*k
+				j.colliders[i] = c
+			}
+		}
+	}
 	rank := make([]int, len(m.order))
 	for i, n := range m.order {
 		rank[n] = i
@@ -148,7 +159,7 @@ func (s *springs) add(node, tip int, stiff float64, gravity vec3, drag, radius f
 		}
 		v = v.unit().scale(.07)
 	}
-	s.joints = append(s.joints, &joint{node: node, axis: v.unit(), length: v.len(), stiff: stiff, drag: drag, radius: radius, gravity: gravity, colliders: cs})
+	s.joints = append(s.joints, &joint{node: node, axis: v.unit(), length: v.len(), stiff: stiff, drag: drag, radius: radius, gravity: gravity, colliders: slices.Clone(cs)})
 }
 
 // 揺れを止め、今の姿勢を静止状態とする
