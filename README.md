@@ -2,8 +2,7 @@
 
 **VRM の 3D アバターから、歩く・走る・手を振るなどのドット絵を作る Windows 用の無料ツールです。**
 
-VRM ファイルを開いてボタンを押すだけで、ゲームに使えるドット絵のシート(スプライトシート)ができます。
-表情・ポーズ・体型・色を変える編集機能も付いています。
+VRM ファイルを開いてボタンを押すだけで、ゲームに使えるドット絵のシート(スプライトシート)ができます。表情・ポーズ・体型・色を変える編集機能も付いています。
 
 ![8 方向に歩くドット絵](docs/images/walk-8dir.gif)
 
@@ -41,6 +40,7 @@ VRM ファイルを開いてボタンを押すだけで、ゲームに使える�
 </details>
 
 > 見本の GIF は、書き出した画像をつなげて作りました。このツールが書き出すのは PNG で、GIF は書き出しません。
+>
 > 見本には見やすいように背景色を付けていますが、書き出した画像の背景は透明です。
 
 ## ダウンロード
@@ -51,10 +51,10 @@ VRM ファイルを開いてボタンを押すだけで、ゲームに使える�
 
 必要なもの: 64 ビット版の Windows と、OpenGL 3.3 以上に対応したグラフィックス。
 
-**「Windows によって PC が保護されました」と出たとき**: exe に署名をしていないために出る警告です。
-このページから入手したファイルであることを確かめたうえで、「詳細情報」→「実行」を選ぶと起動します。
+**「Windows によって PC が保護されました」と出たとき**: exe に署名をしていないために出る警告です。このページから入手したファイルであることを確かめたうえで、「詳細情報」→「実行」を選ぶと起動します。
 
 VRM ファイルは付属していません。[VRoid Studio](https://vroid.com/studio) で作ったり、[VRoid Hub](https://hub.vroid.com/) などで配布されているものを使ったりできます。
+
 配布モデルを使うときは、改変やゲームでの利用が許可されているか、モデルごとの利用条件を確認してください。
 
 ## ドット絵の作り方
@@ -104,7 +104,7 @@ VRM ファイルは付属していません。[VRoid Studio](https://vroid.com/s
 | ドット絵 | ドット絵のシートの書き出し |
 | 情報 | タイトル・作者などの編集、ライセンスの確認 |
 
-元の VRM をうっかり上書きしないよう、最初の保存では必ず別名を尋ねます。
+元の VRM をうっかり上書きしないよう、最初の保存では必ず保存先を尋ねます(はじめは `元の名前_edited.vrm` になっています)。
 
 ### 操作
 
@@ -126,30 +126,40 @@ VRM ファイルは付属していません。[VRoid Studio](https://vroid.com/s
 - **赤い四角をドラッグ**: 選んだ骨だけが回ります
 
 丸は画面と平行に動きます。前後に動かしたいときは、`3` キーなどで横から見て動かしてください。
+
 「体を連動させる」を外すと、その腕や脚だけが動きます。
 
 ## よくある質問
 
-**作ったドット絵はゲームや商用作品に使えますか?**
+### 作ったドット絵はゲームや商用作品に使えますか?
+
 このツール側の制限はありません。ただし、元の VRM モデルの利用条件に従ってください。
 
-**VRM が開けません**
+### VRM が開けません
+
 VRM 0.x と 1.0 に対応しています。圧縮メッシュ(Draco / meshopt)を使った VRM は開けません。
 
-**モーションファイルが開けません**
+### モーションファイルが開けません
+
 使えるのは VRMA と BVH です(FBX・VMD は使えません)。BVH は関節の名前が独自のものだと開けないことがあります。
 
-**見た目がほかのソフトと少し違います**
+### 見た目がほかのソフトと少し違います
+
 リムライト、MatCap、法線マップ、UV アニメーションは表示しません。VRM を保存しても、これらのデータは残ります。
 
-**目の色が変わりません**
+### 目の色が変わりません
+
 ドット絵の目の色は、瞳の「基本色」に合わせて変わります。瞳のテクスチャだけを変えた場合は反映されません。
 
-不具合や要望は [Issues](https://github.com/daicmod/VRM2DotPic/issues) へお寄せください。
+### 不具合を見つけました・要望があります
+
+[Issues](https://github.com/daicmod/VRM2DotPic/issues) へお寄せください。
 
 ## コマンドでまとめて作る(上級者向け)
 
 たくさんのモデルを処理したいときは、同じ zip に入っている `vrmdot.exe` が使えます。最後に書いたフォルダに保存します。
+
+exe のあるフォルダをエクスプローラーで開き、アドレス欄に `cmd` と入力して Enter を押すと、コマンドを入力する画面が開きます。PowerShell を使う場合は、`vrmdot` を `.\vrmdot` に読み替えてください。
 
     vrmdot model.vrm out
     vrmdot model.vrm out --motion walk wave --variants chibi --sizes 64
@@ -178,13 +188,14 @@ VRM 0.x と 1.0 に対応しています。圧縮メッシュ(Draco / meshopt)�
 | `--colors 24` / `--palette colors.gpl` | 色数(6〜64) / 使う色を決めるパレット(256 色まで) |
 | `--json` / `--split` | Aseprite 形式の JSON / 1 コマずつの PNG も書き出す |
 | `--prefix 文字` | ファイル名の頭に付ける文字 |
-| `--expr Joy=1` / `--pose pose.json` | 表情 / 待機コマに使うポーズ |
+| `--expr Joy=1` / `--pose pose.json` | 表情(名前はモデルによって違います) / 待機コマに使うポーズ |
 | `--no-eyes` | 目のドットを描かない(目を閉じた表情用) |
 | `--config settings.json` | 「動きと塗りの調整」で保存した設定を使う |
 | `--time` | 所要時間の内訳を表示する |
 
-標準のシートは縦が方向、横がコマ(左端が待機)です。一度に書き出したシートは同じ色を使います。
-開けないファイルがあっても残りは続け、失敗があれば終了コード 1 を返します。
+標準のシートは縦が方向、横がコマ(左端が待機)です。一度に書き出したシートのうち、頭身と大きさが同じものは、どの動きでも同じ色を使います。
+
+まとめて処理するときは、開けないファイルがあっても残りは続け、失敗があれば終了コード 1 を返します。
 
 </details>
 
@@ -206,7 +217,12 @@ VRM 0.x と 1.0 に対応しています。圧縮メッシュ(Draco / meshopt)�
     vrmdot new.vrm out --variants normal
 
 1 行目で編集した `new.vrm` を作り、2 行目でそれをドット絵にします。途中で失敗したときは `new.vrm` を書きません。
-色は元のテクスチャに掛け合わさります。材質の名前(例の `HAIR`)はモデルによって違います。`{"op": "list", "what": "materials"}` で調べられます。
+
+色は元のテクスチャに掛け合わさります。材質の名前(例の `HAIR`)はモデルによって違います。次の内容を `list.json` に保存して `vrmdot script model.vrm list.json` を実行すると、一覧が表示されます。
+
+```json
+[{"op": "list", "what": "materials"}]
+```
 
 <details>
 <summary>命令の一覧</summary>
@@ -225,14 +241,14 @@ VRM 0.x と 1.0 に対応しています。圧縮メッシュ(Draco / meshopt)�
 | `open` / `save` / `undo` | 開く、保存、取り消し |
 
 それぞれの書き方は `vrmdot script --help` で表示されます。
+
 ポーズと、登録していない表情は VRM に保存されません。ポーズは `pose.save` で保存すると、ドット絵を作るときに `--pose` で使えます。
 
 </details>
 
 ## AI に編集してもらう(MCP)
 
-[MCP](https://modelcontextprotocol.io/) に対応した AI アプリにつなぐと、「髪を青くして、少し背を低くして」のように言葉で頼んで VRM を編集できます。
-AI は編集した姿を画像で確かめながら作業します。
+[MCP](https://modelcontextprotocol.io/) に対応した AI アプリにつなぐと、「髪を青くして、少し背を低くして」のように言葉で頼んで VRM を編集できます。AI は編集した姿を画像で確かめながら作業します。
 
 Claude Code では次のように登録します(パスは exe を置いた場所に変えてください)。
 
@@ -259,10 +275,8 @@ Claude Code では次のように登録します(パスは exe を置いた場�
 
 ## ライセンス
 
-[MIT License](LICENSE) です。無料で、商用・非商用を問わず使えます。
-exe に含まれる Go の標準ライブラリのライセンスは [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) にあります。
+[MIT License](LICENSE) です。無料で、商用・非商用を問わず使えます。exe に含まれる Go の標準ライブラリのライセンスは [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) にあります。
 
-見本の画像には、VRoid Project の「AvatarSample_A」を使っています。モデルとその画像は MIT License の対象外で、
-[モデルの利用条件](https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow)に従います。
+見本の画像には、VRoid Project の「AvatarSample_A」を使っています。モデルとその画像は MIT License の対象外で、[モデルの利用条件](https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow)に従います。
 
 ソースからのビルドや改造については[開発者向けの説明](docs/DEVELOPMENT.md)を見てください。

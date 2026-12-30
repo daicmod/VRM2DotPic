@@ -23,6 +23,7 @@ Go だけで書いてあり、外部ライブラリは使っていません(Wind
 | `sheet.go` | シートの指定・プリセット・並べ方・パレット・JSON |
 | `pixel.go` | 縮小・減色・縁取り・目の描き込み(目の色は `irisA` / `irisB`) |
 | `render.go`, `gl.go` | シェーダーと OpenGL |
+| `image.go`, `math.go` | 画像の読み書きと色調整、ベクトルや行列の計算 |
 | `ik.go` | 関節をつかんで動かすときの計算 |
 | `model.go`, `edit.go`, `spring.go` | VRM の読み込み、編集と保存、揺れもの |
 | `app.go`, `panels.go`, `ui.go`, `win.go` | 編集ソフトの画面 |
