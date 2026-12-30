@@ -14,6 +14,9 @@ type bodyParam struct {
 	lo, hi, plain float64 // plain は変更なしの値
 }
 
+// 台本で使う名前。日本語でも英語でもよい
+func (p bodyParam) called(s string) bool { return s == p.name || strings.EqualFold(s, english[p.name]) }
+
 // 数値で入力できる下限 (上限はどれも 10)
 func (p bodyParam) least() float64 {
 	if p.plain == 0 {

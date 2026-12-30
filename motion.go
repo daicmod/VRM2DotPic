@@ -45,7 +45,7 @@ func findMotion(s string) (*motion, error) {
 	for _, x := range motions {
 		ids = append(ids, x.id)
 	}
-	return nil, errors.New("動きは " + strings.Join(ids, " ") + " か、.vrma / .bvh ファイルで指定してください: " + s)
+	return nil, errors.New(T("動きは ") + strings.Join(ids, " ") + T(" か、.vrma / .bvh ファイルで指定してください: ") + s)
 }
 
 var X, Y, Z = vec3{1, 0, 0}, vec3{0, 1, 0}, vec3{0, 0, 1}
@@ -258,7 +258,7 @@ func isMotionFile(p string) bool {
 func loadMotion(path string) (mo *motion, err error) {
 	defer func() {
 		if e := recover(); e != nil {
-			mo, err = nil, fmt.Errorf("モーションファイルが壊れています: %v", e)
+			mo, err = nil, fmt.Errorf(T("モーションファイルが壊れています: %v"), e)
 		}
 	}()
 	var c *clip
@@ -268,7 +268,7 @@ func loadMotion(path string) (mo *motion, err error) {
 	case ".bvh":
 		c, err = loadBVH(path)
 	default:
-		err = errors.New(".vrma か .bvh を選んでください")
+		err = errors.New(T(".vrma か .bvh を選んでください"))
 	}
 	if err != nil {
 		return nil, err
@@ -410,10 +410,10 @@ func loadVRMA(path string) (*clip, error) {
 	}
 	v := a.Extensions.V
 	if v == nil || len(a.Animations) == 0 {
-		return nil, errors.New("VRM アニメーション (VRMC_vrm_animation) が入っていません")
+		return nil, errors.New(T("VRM アニメーション (VRMC_vrm_animation) が入っていません"))
 	}
 	if _, ok := v.Humanoid.HumanBones["hips"]; !ok {
-		return nil, errors.New("腰のボーンがありません")
+		return nil, errors.New(T("腰のボーンがありません"))
 	}
 	type track struct {
 		at, val []float32
@@ -441,7 +441,7 @@ func loadVRMA(path string) (*clip, error) {
 		last = math.Max(last, float64(t.at[len(t.at)-1]))
 	}
 	if last > 3600 || math.IsNaN(last) {
-		return nil, errors.New("モーションが長すぎます")
+		return nil, errors.New(T("モーションが長すぎます"))
 	}
 	sample := func(n int, path string, x float64) ([]float64, bool) {
 		t, ok := tracks[key{n, path}]
@@ -643,7 +643,7 @@ func loadBVH(path string) (*clip, error) {
 		s := next()
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			panic("数値ではありません: " + s)
+			panic(T("数値ではありません: ") + s)
 		}
 		return v
 	}
@@ -657,7 +657,7 @@ func loadBVH(path string) (*clip, error) {
 	var ends []joint
 	stack := []int{}
 	if len(word) == 0 || !strings.EqualFold(next(), "HIERARCHY") {
-		return nil, errors.New("BVH ファイルではありません")
+		return nil, errors.New(T("BVH ファイルではありません"))
 	}
 	total, open := 0, -1 // open = -2 は End Site の中
 	for {
@@ -696,7 +696,7 @@ func loadBVH(path string) (*clip, error) {
 				total++
 			}
 		default:
-			return nil, errors.New("BVH の書式が違います: " + w)
+			return nil, errors.New(T("BVH の書式が違います: ") + w)
 		}
 	}
 	next() // Frames:
@@ -705,7 +705,7 @@ func loadBVH(path string) (*clip, error) {
 	next() // Frame Time:
 	dt := num()
 	if frames < 1 || total == 0 || (len(word)-i)/total < frames {
-		return nil, errors.New("BVH のコマ数が足りません")
+		return nil, errors.New(T("BVH のコマ数が足りません"))
 	}
 	if !(dt > 0) {
 		dt = 1. / 30
@@ -713,7 +713,7 @@ func loadBVH(path string) (*clip, error) {
 	bones := bvhBones(names)
 	for _, b := range []string{"leftUpperLeg", "rightUpperLeg", "leftUpperArm", "rightUpperArm"} {
 		if _, ok := bones[b]; !ok {
-			return nil, errors.New("手足の関節を名前から見つけられません: " + strings.Join(names, ", "))
+			return nil, errors.New(T("手足の関節を名前から見つけられません: ") + strings.Join(names, ", "))
 		}
 	}
 	rest := make([]vec3, len(js))
@@ -738,7 +738,7 @@ func loadBVH(path string) (*clip, error) {
 	right := rest[bones["rightUpperLeg"]].sub(rest[bones["leftUpperLeg"]])
 	right = right.sub(up.scale(right.dot(up)))
 	if right.len() < 1e-9 {
-		return nil, errors.New("左右の脚の位置が同じで、向きがわかりません")
+		return nil, errors.New(T("左右の脚の位置が同じで、向きがわかりません"))
 	}
 	right = right.unit()
 	front := cross(up, right)
@@ -763,7 +763,7 @@ func loadBVH(path string) (*clip, error) {
 		high = math.Max(high, toZ.dir(rest[hips].sub(r))[2])
 	}
 	if high < 1e-9 {
-		return nil, errors.New("脚の長さが 0 です")
+		return nil, errors.New(T("脚の長さが 0 です"))
 	}
 	for f := 0; f < frames; f++ {
 		rot, at := make([]quat, len(js)), make([]vec3, len(js))
@@ -774,7 +774,7 @@ func loadBVH(path string) (*clip, error) {
 				v := num()
 				a := int(ch[0] - 'x')
 				if a < 0 || a > 2 {
-					panic("不明なチャンネル: " + ch)
+					panic(T("不明なチャンネル: ") + ch)
 				}
 				if strings.HasSuffix(ch, "position") {
 					if !moved && x.parent < 0 {
@@ -821,14 +821,14 @@ func openGLB(path string) (*model, error) {
 		return nil, err
 	}
 	if len(data) < 20 || string(data[:4]) != "glTF" || binary.LittleEndian.Uint32(data[4:]) != 2 {
-		return nil, errors.New("GLB 形式 (VRM / VRMA) のファイルではありません")
+		return nil, errors.New(T("GLB 形式 (VRM / VRMA) のファイルではありません"))
 	}
 	m := newModel(path)
 	var blob []byte
 	for at := 12; at+8 <= len(data); {
 		n, kind := int(binary.LittleEndian.Uint32(data[at:])), binary.LittleEndian.Uint32(data[at+4:])
 		if at+8+n > len(data) {
-			return nil, errors.New("ファイルが途中で切れています")
+			return nil, errors.New(T("ファイルが途中で切れています"))
 		}
 		if kind == 0x4E4F534A {
 			m.js = data[at+8 : at+8+n]
@@ -842,11 +842,11 @@ func openGLB(path string) (*model, error) {
 	}
 	for _, e := range m.j.ExtensionsRequired {
 		if e == "KHR_draco_mesh_compression" || e == "EXT_meshopt_compression" {
-			return nil, errors.New("圧縮メッシュには対応していません: " + e)
+			return nil, errors.New(T("圧縮メッシュには対応していません: ") + e)
 		}
 	}
 	if len(m.j.Buffers) > 1 || len(m.j.Buffers) == 1 && m.j.Buffers[0].Uri != "" {
-		return nil, errors.New("外部バッファを参照するファイルには対応していません")
+		return nil, errors.New(T("外部バッファを参照するファイルには対応していません"))
 	}
 	for _, v := range m.j.BufferViews {
 		m.views = append(m.views, blob[v.ByteOffset:v.ByteOffset+v.ByteLength:v.ByteOffset+v.ByteLength])

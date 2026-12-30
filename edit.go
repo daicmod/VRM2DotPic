@@ -694,9 +694,9 @@ type metaField struct{ key, label, value string }
 
 func (m *model) meta() (edit, license []metaField) {
 	meta := child(m.vrm(), "meta")
-	names := []metaField{{"title", "タイトル", ""}, {"author", "作者", ""}, {"version", "バージョン", ""}, {"contactInformation", "連絡先", ""}, {"reference", "参照", ""}}
+	names := []metaField{{"title", T("タイトル"), ""}, {"author", T("作者"), ""}, {"version", T("バージョン"), ""}, {"contactInformation", T("連絡先"), ""}, {"reference", T("参照"), ""}}
 	if m.v1 {
-		names = []metaField{{"name", "タイトル", ""}, {"authors", "作者 (, 区切り)", ""}, {"version", "バージョン", ""}, {"contactInformation", "連絡先", ""}, {"copyrightInformation", "著作権表示", ""}}
+		names = []metaField{{"name", T("タイトル"), ""}, {"authors", T("作者 (, 区切り)"), ""}, {"version", T("バージョン"), ""}, {"contactInformation", T("連絡先"), ""}, {"copyrightInformation", T("著作権表示"), ""}}
 	}
 	text := func(v any) string {
 		if a, ok := v.([]any); ok {

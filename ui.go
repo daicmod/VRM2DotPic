@@ -134,26 +134,27 @@ type ui struct {
 	line      float64 // 行の高さ
 	fullAtlas bool
 
-	at        rect // これから部品を置く場所 (幅は固定、下へ進む)
-	active    string
-	focus     string
-	buf       []rune
-	caret     int
-	mark      int // 選択の反対側の端
-	flush     bool
-	nextTab   bool
-	again     bool // もう 1 フレーム描く
-	scroll    map[string]float64
-	extent    map[string]float64
-	grab      float64
-	menu      []menuItem
-	menuAt    rect
-	menuNew   bool
-	inMenu    bool
-	tip       string
-	caretXY   [2]float64
-	seen      map[string][2]rect // 自動テスト用: 部品の位置と、見えている範囲
-	focusSeen bool
+	at           rect // これから部品を置く場所 (幅は固定、下へ進む)
+	active       string
+	focus        string
+	buf          []rune
+	caret        int
+	mark         int // 選択の反対側の端
+	flush        bool
+	nextTab      bool
+	again        bool // もう 1 フレーム描く
+	scroll       map[string]float64
+	extent       map[string]float64
+	grab         float64
+	menu         []menuItem
+	menuAt       rect
+	menuNew      bool
+	inMenu       bool
+	tip          string
+	caretXY      [2]float64
+	seen         map[string][2]rect // 自動テスト用: 部品の位置と、見えている範囲
+	short, drawn map[string]bool    // 自動テスト用: 入り切らなかった文字と、描いた文字
+	focusSeen    bool
 }
 
 type menuItem struct {
@@ -201,7 +202,7 @@ func (u *ui) setScale(k float64) {
 		if u.font[i] != 0 {
 			gdiCall("DeleteObject", u.font[i])
 		}
-		name, _ := syscall.UTF16PtrFromString("Yu Gothic UI")
+		name, _ := syscall.UTF16PtrFromString(uiFont())
 		size := int32(-math.Round(14 * k))
 		u.font[i], _, _ = gdi.NewProc("CreateFontW").Call(uintptr(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(name)))
 	}
@@ -351,6 +352,9 @@ func (u *ui) width(s string, bold bool) (w float64) {
 }
 
 func (u *ui) text(x, y float64, s string, c tone, bold bool) float64 {
+	if u.drawn != nil {
+		u.drawn[s] = true
+	}
 	x, y = math.Round(x), math.Round(y)
 	for _, r := range s {
 		g := u.glyph(r, bold)
@@ -370,6 +374,9 @@ func (u *ui) text(x, y float64, s string, c tone, bold bool) float64 {
 func (u *ui) fit(s string, w float64) string {
 	if u.width(s, false) <= w {
 		return s
+	}
+	if u.short != nil {
+		u.short[s] = true
 	}
 	x, dots := 0., u.glyph('…', false).adv
 	for i, r := range s {
@@ -459,7 +466,7 @@ func (u *ui) heading(s string) {
 // 折り返しのある文章
 func (u *ui) para(s string, c tone) {
 	for _, part := range strings.Split(s, "\n") {
-		from, x := 0, 0.
+		from, word, x := 0, 0, 0.
 		flush := func(to int) {
 			r := u.row(16)
 			u.text(r.x, r.y-2*u.k, part[from:to], c, false)
@@ -467,10 +474,20 @@ func (u *ui) para(s string, c tone) {
 		}
 		for i, ch := range part {
 			a := u.glyph(ch, false).adv
-			if x+a > u.at.w {
-				flush(i)
+			if ch >= 0x2E80 { // 日本語はどこでも折り返せる
+				word = i
 			}
-			x += a
+			if x+a > u.at.w {
+				at := i
+				if word > from {
+					at = word
+				}
+				flush(at)
+				x = u.width(part[at:i], false)
+			}
+			if x += a; ch == ' ' {
+				word = i + 1
+			}
 		}
 		flush(len(part))
 	}

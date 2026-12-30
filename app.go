@@ -90,7 +90,7 @@ func newApp(w *window) (*app, error) {
 	}
 	a := &app{u: u, w: w, r: r, outline: true, grid: true, speed: 1, motions: slices.Clone(motions), spec: standard(), panelW: 460, alsoDark: true, only: true, colors: 24, dir: allDirs, hsv: [3]float64{0, 1, 1},
 		opts:   map[string]bool{"normal": true, "chibi": true, "motion walk": true},
-		status: "表示中の体型・色・表情がそのまま反映されます"}
+		status: T(firstStatus)}
 	w.paint, w.drop = a.safeFrame, a.open
 	a.home()
 	return a, nil
@@ -102,7 +102,7 @@ func (a *app) guard(f func()) {
 		if e := recover(); e != nil {
 			a.u.active, a.u.focus, a.drag, a.grab = "", "", "", nil
 			a.stopWalk()
-			a.w.later(func() { messageBox("エラー", fmt.Sprint("処理中に問題が起きました: ", e), 0x10) })
+			a.w.later(func() { messageBox(T("エラー"), fmt.Sprint(T("処理中に問題が起きました: "), e), 0x10) })
 		}
 	}()
 	f()
@@ -182,7 +182,7 @@ func (a *app) changed() {
 	a.mat = max(0, min(a.mat, len(a.m.materials)-1))
 	a.thumb.stale = true
 	if err := a.r.syncTextures(true); err != nil {
-		a.say("画像を読めません: " + err.Error())
+		a.say(T("画像を読めません: ") + err.Error())
 	}
 }
 
@@ -244,7 +244,7 @@ func (a *app) confirm() bool {
 	if !a.dirty {
 		return true
 	}
-	switch messageBox("未保存の変更", "変更を保存しますか?", 0x33) {
+	switch messageBox(T("未保存の変更"), T("変更を保存しますか?"), 0x33) {
 	case 6:
 		return a.save()
 	case 7:
@@ -254,7 +254,7 @@ func (a *app) confirm() bool {
 }
 
 func (a *app) openDialog() {
-	if f := chooseFile(false, "VRM を開く", "", "VRM", "*.vrm;*.glb"); f != "" {
+	if f := chooseFile(false, T("VRM を開く"), "", "VRM", "*.vrm;*.glb"); f != "" {
 		a.open(f)
 	}
 }
@@ -280,7 +280,7 @@ func (a *app) open(path string) {
 		l.err = l.m.openForEdit()
 	}
 	if l.err != nil {
-		a.fail("開けませんでした", fmt.Errorf("%s\n\n%w", path, l.err))
+		a.fail(T("開けませんでした"), fmt.Errorf("%s\n\n%w", path, l.err))
 		return
 	}
 	old := a.m
@@ -288,7 +288,7 @@ func (a *app) open(path string) {
 		if old != nil {
 			a.r.setModel(old, true)
 		}
-		a.fail("開けませんでした", fmt.Errorf("%s\n\n%w", path, err))
+		a.fail(T("開けませんでした"), fmt.Errorf("%s\n\n%w", path, err))
 		return
 	}
 	m := l.m
@@ -335,23 +335,23 @@ func (a *app) saveAs() bool {
 	} else {
 		p, _ = filepath.Abs(strings.TrimSuffix(p, filepath.Ext(p)) + "_edited.vrm")
 	}
-	f := chooseFile(true, "VRM を保存", p, "VRM", "*.vrm")
+	f := chooseFile(true, T("VRM を保存"), p, "VRM", "*.vrm")
 	return f != "" && a.write(f)
 }
 
 func (a *app) write(path string) bool {
 	if err := a.m.save(path); err != nil {
-		a.fail("保存できませんでした", err)
+		a.fail(T("保存できませんでした"), err)
 		return false
 	}
 	a.savePath = path
 	a.setDirty(false)
-	a.say("保存しました: " + path)
+	a.say(T("保存しました: ") + path)
 	return true
 }
 
 func (a *app) savePNG() {
-	f := chooseFile(true, "画面を保存 (背景は透明)", "capture.png", "PNG", "*.png")
+	f := chooseFile(true, T("画面を保存 (背景は透明)"), "capture.png", "PNG", "*.png")
 	if f == "" {
 		return
 	}
@@ -367,9 +367,9 @@ func (a *app) savePNG() {
 		err = writePNG(f, &pixels{t.w, t.h, t.pixels()})
 	}
 	if err != nil {
-		a.fail("保存できませんでした", err)
+		a.fail(T("保存できませんでした"), err)
 	} else {
-		a.say("保存しました: " + f)
+		a.say(T("保存しました: ") + f)
 	}
 }
 
@@ -588,9 +588,9 @@ func (a *app) drawScreen() {
 	u.box(s, cView, 0, 0)
 	if a.m == nil {
 		mid := rect{s.x, s.y + s.h/2 - u.line, s.w, u.line}
-		u.center(mid, "VRM ファイルをここにドロップ", cText)
+		u.center(mid, T("VRM ファイルをここにドロップ"), cText)
 		mid.y += u.line * 1.4
-		u.center(mid, "または「ファイル」→「開く」(Ctrl+O)", cDim)
+		u.center(mid, T("または「ファイル」→「開く」(Ctrl+O)"), cDim)
 		return
 	}
 	if s.w < 2 || s.h < 2 {
@@ -751,9 +751,9 @@ func (a *app) frame() {
 func (a *app) footer(r rect) {
 	u := a.u
 	u.box(r, cBack, 0, 0)
-	s, c := "左ドラッグ: 回転   右ドラッグ: 移動   ホイール: 拡大", cDim
+	s, c := T("左ドラッグ: 回転   右ドラッグ: 移動   ホイール: 拡大"), cDim
 	if a.editingBones() {
-		s = "丸をドラッグ: 関節を動かす   赤い四角をドラッグ: 回転 (Shift でひねり)   何もない所をドラッグ: 視点"
+		s = T("丸をドラッグ: 関節を動かす   赤い四角をドラッグ: 回転 (Shift でひねり)   何もない所をドラッグ: 視点")
 	}
 	if time.Now().Before(a.messageEnd) {
 		s, c = a.message, cText
@@ -813,42 +813,43 @@ func (a *app) toolbar(r rect) {
 		r.cut(4 * u.k)
 		return q
 	}
-	if q := item("ファイル"); u.button("m1", q, "ファイル", true) {
-		items := []menuItem{{"開く…", "Ctrl+O", false, func() { a.later(a.openDialog) }}}
+	if q := item(T("ファイル")); u.button("m1", q, T("ファイル"), true) {
+		items := []menuItem{{T("開く…"), "Ctrl+O", false, func() { a.later(a.openDialog) }}}
 		if on {
-			items = append(items, menuItem{"保存", "Ctrl+S", false, func() { a.later(func() { a.save() }) }},
-				menuItem{"名前を付けて保存…", "Ctrl+Shift+S", false, func() { a.later(func() { a.saveAs() }) }},
-				menuItem{"画面を PNG で保存…", "Ctrl+P", false, func() { a.later(a.savePNG) }})
+			items = append(items, menuItem{T("保存"), "Ctrl+S", false, func() { a.later(func() { a.save() }) }},
+				menuItem{T("名前を付けて保存…"), "Ctrl+Shift+S", false, func() { a.later(func() { a.saveAs() }) }},
+				menuItem{T("画面を PNG で保存…"), "Ctrl+P", false, func() { a.later(a.savePNG) }})
 		}
 		u.openMenu(q, items)
 	}
-	if q := item("表示"); u.button("m2", q, "表示", true) {
-		u.openMenu(q, []menuItem{{"輪郭線", "", a.outline, func() { a.outline = !a.outline }}, {"床グリッド", "", a.grid, func() { a.grid = !a.grid }},
-			{"平行投影", "5", a.ortho, func() { a.ortho = !a.ortho }}, {"正面", "1", false, func() { a.face(0) }}, {"斜め 45°", "2", false, func() { a.face(45) }},
-			{"横", "3", false, func() { a.face(90) }}, {"後ろ", "4", false, func() { a.face(180) }}, {"全身を表示", "Home", false, a.home}})
+	if q := item(T("表示")); u.button("m2", q, T("表示"), true) {
+		u.openMenu(q, []menuItem{{T("輪郭線"), "", a.outline, func() { a.outline = !a.outline }}, {T("床グリッド"), "", a.grid, func() { a.grid = !a.grid }},
+			{T("平行投影"), "5", a.ortho, func() { a.ortho = !a.ortho }}, {T("正面"), "1", false, func() { a.face(0) }}, {T("斜め 45°"), "2", false, func() { a.face(45) }},
+			{T("横"), "3", false, func() { a.face(90) }}, {T("後ろ"), "4", false, func() { a.face(180) }}, {T("全身を表示"), "Home", false, a.home},
+			{"日本語", "", lang == "ja", func() { a.switchLang("ja") }}, {"English", "", lang == "en", func() { a.switchLang("en") }}})
 	}
 	r.cut(8 * u.k)
-	if u.button("undo", item("元に戻す"), "元に戻す", len(a.undos) > 0) {
+	if u.button("undo", item(T("元に戻す")), T("元に戻す"), len(a.undos) > 0) {
 		a.undo()
 	}
-	if u.button("redo", item("やり直し"), "やり直し", len(a.redos) > 0) {
+	if u.button("redo", item(T("やり直し")), T("やり直し"), len(a.redos) > 0) {
 		a.redo()
 	}
 	r.cut(8 * u.k)
-	for i, s := range []string{"MToon", "ドット絵用の陰影", "テクスチャのみ"} {
+	for i, s := range []string{"MToon", T("ドット絵用の陰影"), T("テクスチャのみ")} {
 		if u.toggle("style"+s, item(s), s, a.style == i, on) {
 			a.style = i
 		}
 	}
 	r.cut(8 * u.k)
-	if u.toggle("walk", item("動きを再生"), "動きを再生", a.walking, on) {
+	if u.toggle("walk", item(T("動きを再生")), T("動きを再生"), a.walking, on) {
 		if a.walking {
 			a.stopWalk()
 		} else {
 			a.startWalk()
 		}
 	}
-	if u.toggle("springs", item("揺れもの"), "揺れもの", a.springs != nil, on) {
+	if u.toggle("springs", item(T("揺れもの")), T("揺れもの"), a.springs != nil, on) {
 		a.toggleSprings()
 	}
 }

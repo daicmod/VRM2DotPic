@@ -359,6 +359,83 @@ func TestScriptFile(t *testing.T) {
 	}
 }
 
+// 台本から作ったシートは、コマンドで作ったものと同じになり、モデルは変わらない
+func TestSprite(t *testing.T) {
+	if _, err := os.Stat(sample); err != nil {
+		t.Skip("見本モデルがありません")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dir := filepath.ToSlash(t.TempDir())
+	s, do := &session{}, func(string) []any { return nil }
+	do = func(script string) []any {
+		t.Helper()
+		out, err := s.do(script)
+		must(t, err)
+		return out
+	}
+	look := func() []byte { return do(`{"op":"render","size":[64,96]}`)[0].(picture).png }
+	do(`[{"op":"open","path":"` + sample + `"},{"op":"pose.motion","motion":"wave","time":0.3},{"op":"face.set","expressions":{"Joy":1}},{"op":"save","path":"` + dir + `/a.vrm"}]`)
+	before, shape := look(), vertices(s.m)
+	o := do(`{"op":"sprite","out":"` + dir + `/a","motions":["walk","jump"],"variants":["chibi"],"sizes":[48,32],"dirs":4,"frames":2,"gif":true,"json":true,"preview":"` + dir + `/p.gif"}`)[0].(pictures)
+	if apart(vertices(s.m), shape) > 1e-9 || !bytes.Equal(look(), before) || s.dirty || len(s.undos) != 1 {
+		t.Error("モデルか記録が変わった")
+	}
+	if n := len(o.info["sheets"].([]obj)); n != 4 || len(o.pngs) != 2 {
+		t.Error("枚数", n, len(o.pngs))
+	}
+	for _, x := range o.info["sheets"].([]obj) {
+		for _, f := range x["files"].([]string) {
+			if _, err := os.Stat(f); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	x := readGIF(t, dir+"/p.gif")
+	if sum := x.Delay[0] + x.Delay[1] + x.Delay[2] + x.Delay[3]; len(x.Image) != 4 || x.Config.Width != 64*4*2 || x.Config.Height != 64*2 || sum != 200 {
+		t.Error("確認用の GIF", len(x.Image), x.Config.Width, x.Config.Height, x.Delay)
+	}
+	// 同じ顔でコマンドから作ったものと比べる
+	a, err := parse([]string{dir + "/a.vrm", dir + "/b", "--motion", "walk", "jump", "--variants", "chibi", "--sizes", "32", "48", "--dirs", "4", "--frames", "2", "--expr", "Joy=1"})
+	must(t, err)
+	r, err := newRenderer()
+	must(t, err)
+	wait, err := one(r, load(a.inputs[0], func(string) {}), a, a.out, func(string) {})
+	must(t, err)
+	files, err := wait()
+	must(t, err)
+	for _, f := range files {
+		p, err := os.ReadFile(f.path)
+		must(t, err)
+		if q, err := os.ReadFile(filepath.Join(dir, "a", filepath.Base(f.path))); err != nil || !bytes.Equal(p, q) {
+			t.Error("コマンドと違う", f.path, err)
+		}
+	}
+	// 上書きと指定の間違いは、何も書かずに断る
+	for _, bad := range []string{`"out":"` + dir + `/a","variants":["chibi"],"sizes":[48]`, `"preview":"` + dir + `/p.gif"`, `"preview":"` + dir + `/p.png"`, `"gif":true`, `"out":"` + dir + `/a.vrm"`,
+		`"preset":"x"`, `"motions":["x"]`, `"motions":["walk","walk"]`, `"variants":["big"]`, `"sizes":[5]`, `"sizes":[]`, `"sizes":48`, `"cell":[48]`, `"dirs":3000`, `"dirs":["down","down"]`, `"colors":2`, `"frames":1`, `"gifScale":9`, `"size":48`} {
+		if _, err := s.do(`{"op":"sprite",` + bad + `}`); err == nil {
+			t.Error("エラーになるべき:", bad)
+		}
+	}
+	do(`{"op":"sprite","out":"` + dir + `/a","variants":["chibi"],"sizes":[48],"overwrite":true}`)
+	// プリセットより、書いた指定を優先する
+	var p spriteParams
+	must(t, json.Unmarshal([]byte(`{"dirs":["up","左",22.5],"preset":"rpgmaker","sizes":[64,64]}`), &p))
+	if !slices.Equal(p.Dirs, []float64{180, 270, 22.5}) || p.Prefix != "$" || p.Idle != "middle" || p.Cell != [2]int{} || !slices.Equal(p.Sizes, []int{64}) {
+		t.Error("プリセット", p)
+	}
+	if o := do(`{"op":"sprite","motions":["walk","run","jump","wave","idle","bow","cheer"],"variants":["chibi"],"frames":2,"joined":true}`)[0].(pictures); len(o.pngs) != 1 || o.info["cropped"] == nil {
+		t.Error("大きなシートの画像がない", o.info)
+	}
+	for _, x := range presets {
+		if o := do(`{"op":"sprite","preset":"` + x.id + `","variants":["normal"],"pose":true,"preview":"` + dir + `/` + x.id + `.gif"}`)[0].(pictures); len(o.pngs) != 1 {
+			t.Error(x.id, "画像がない")
+		}
+		readGIF(t, dir+"/"+x.id+".gif")
+	}
+}
+
 func TestMCP(t *testing.T) {
 	if _, err := os.Stat(sample); err != nil {
 		t.Skip("見本モデルがありません")
@@ -373,6 +450,7 @@ func TestMCP(t *testing.T) {
 {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"vrm_edit","arguments":{"commands":[{"op":"save","path":"x.vrm"}]}}}
 {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"vrm_edit","arguments":{"commands":[{"op":"mesh.edit","select":{"bone":"head"},"scale":[1.3,1.3,1.3]}]}}}
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"vrm_render","arguments":{"az":[0,90],"size":[64,96]}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"vrm_sprite","arguments":{"motions":["walk"],"sizes":[32],"dirs":1}}}
 {"jsonrpc":"2.0","id":"八","method":"ない"}
 こわれた行
 `
@@ -383,18 +461,19 @@ func TestMCP(t *testing.T) {
 		must(t, json.Unmarshal([]byte(l), &o))
 		got = append(got, o)
 	}
-	if len(got) != 9 {
+	if len(got) != 10 {
 		t.Fatalf("返事が %d 個", len(got))
 	}
-	if dig(got[0], "result", "protocolVersion") != "2025-03-26" || len(digList(got[1], "result", "tools")) != 6 {
+	if dig(got[0], "result", "protocolVersion") != "2025-03-26" || len(digList(got[1], "result", "tools")) != 7 {
 		t.Error("初期化か一覧がおかしい")
 	}
-	for i, bad := range map[int]bool{2: true, 3: false, 4: true, 5: false, 6: false} {
+	for i, bad := range map[int]bool{2: true, 3: false, 4: true, 5: false, 6: false, 7: false} {
 		if (dig(got[i], "result", "isError") == true) != bad {
 			t.Error(i, got[i])
 		}
 	}
-	if dig(got[6], "result", "content", 1, "type") != "image" || dig(got[7], "id") != "八" || dig(got[7], "error") == nil || dig(got[8], "error", "code") != -32700. {
+	if dig(got[6], "result", "content", 1, "type") != "image" || dig(got[8], "id") != "八" || dig(got[8], "error") == nil || dig(got[9], "error", "code") != -32700. ||
+		len(digList(got[7], "result", "content")) != 3 {
 		t.Error("画像かエラーがおかしい")
 	}
 }

@@ -48,7 +48,7 @@ func newShape(variant string, im []byte, eyes [2][2]float64) (shape, error) {
 		}
 	}
 	if top < 0 {
-		return shape{}, fmt.Errorf("モデルが画面に映りません")
+		return shape{}, fmt.Errorf(T("モデルが画面に映りません"))
 	}
 	ey := (eyes[0][1] + eyes[1][1]) / 2 * px
 	s := shape{g: float64(bottom), b: 1}
@@ -398,7 +398,7 @@ func build(variant string, H int, file *sheetFile, mo int, at []float32, marks [
 		}
 	}
 	if len(lab) == 0 {
-		return fmt.Errorf("モデルが画面に映りません")
+		return fmt.Errorf(T("モデルが画面に映りません"))
 	}
 	if first && o.fixed == nil {
 		shared.colors = palette(lab, o.colors-5)
@@ -407,7 +407,7 @@ func build(variant string, H int, file *sheetFile, mo int, at []float32, marks [
 	<-shared.ready
 	cen := shared.colors
 	if len(cen) == 0 {
-		return fmt.Errorf("色を決められませんでした")
+		return fmt.Errorf(T("色を決められませんでした"))
 	}
 	pal := make([]rgb, len(cen))
 	for i := range cen {

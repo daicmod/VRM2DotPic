@@ -38,13 +38,13 @@ type command struct {
 var commands []command
 
 // 引数を T に読む命令を足す。綴りの間違いに気付けるよう、知らない項目はエラーにする
-func add[T any](name string, kind int, doc string, f func(s *session, p *T) (any, error)) {
+func add[P any](name string, kind int, doc string, f func(s *session, p *P) (any, error)) {
 	commands = append(commands, command{name, kind, doc, func(s *session, params []byte) (any, error) {
-		p := new(T)
+		p := new(P)
 		d := json.NewDecoder(bytes.NewReader(params))
 		d.DisallowUnknownFields()
 		if err := d.Decode(p); err != nil {
-			return nil, fmt.Errorf("引数が正しくありません: %w", err)
+			return nil, fmt.Errorf(T("引数が正しくありません: %w"), err)
 		}
 		return f(s, p)
 	}})
@@ -58,7 +58,7 @@ func findCommand(name string) (command, error) {
 		}
 		names = append(names, c.name)
 	}
-	return command{}, fmt.Errorf("op がありません: %q (使えるもの: %s)", name, strings.Join(names, " "))
+	return command{}, fmt.Errorf(T("op がありません: %q (使えるもの: %s)"), name, strings.Join(names, " "))
 }
 
 // 命令の一覧。kinds を省略すると全部
@@ -66,7 +66,7 @@ func commandHelp(kinds ...int) string {
 	var b strings.Builder
 	for _, c := range commands {
 		if len(kinds) == 0 || slices.Contains(kinds, c.kind) {
-			fmt.Fprintf(&b, "%s %s\n", c.name, c.doc)
+			fmt.Fprintf(&b, "%s %s\n", c.name, c.help())
 		}
 	}
 	return b.String()
@@ -114,7 +114,7 @@ func (s *session) run(list []json.RawMessage, kinds ...int) (out []any, err erro
 		s.dirty, s.undos = was.dirty, was.undos
 		s.rollback(before)
 		if len(list) > 1 {
-			return nil, fmt.Errorf("%d 番目の %s: %w (モデルへの変更はすべて取り消しました)", i+1, name, err)
+			return nil, fmt.Errorf(T("%d 番目の %s: %w (モデルへの変更はすべて取り消しました)"), i+1, name, err)
 		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
@@ -122,17 +122,17 @@ func (s *session) run(list []json.RawMessage, kinds ...int) (out []any, err erro
 	for i, raw := range list {
 		var p map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return fail(i, "命令", err)
+			return fail(i, T("命令"), err)
 		}
 		var name string
 		json.Unmarshal(p["op"], &name)
 		delete(p, "op")
 		c, err := findCommand(name)
 		if err != nil {
-			return fail(i, "命令", err)
+			return fail(i, T("命令"), err)
 		}
 		if len(kinds) > 0 && !slices.Contains(kinds, c.kind) {
-			return fail(i, name, errors.New("このツールでは使えない命令です"))
+			return fail(i, name, errors.New(T("このツールでは使えない命令です")))
 		}
 		params, _ := json.Marshal(p)
 		result, err := s.call(c, params)
@@ -158,15 +158,15 @@ func (s *session) run(list []json.RawMessage, kinds ...int) (out []any, err erro
 func (s *session) call(c command, params []byte) (out any, err error) {
 	defer func() {
 		if e := recover(); e != nil {
-			out, err = nil, fmt.Errorf("処理できませんでした: %v", e)
+			out, err = nil, fmt.Errorf(T("処理できませんでした: %v"), e)
 		}
 	}()
 	if s.m == nil && c.name != "open" {
-		return nil, errors.New("先に open で VRM を開いてください")
+		return nil, errors.New(T("先に open で VRM を開いてください"))
 	}
 	if out, err = c.run(s, params); err == nil {
 		if _, e := json.Marshal(out); e != nil { // 桁あふれなど。空の返事にしない
-			return nil, fmt.Errorf("結果を表せません: %w", e)
+			return nil, fmt.Errorf(T("結果を表せません: %w"), e)
 		}
 	}
 	return
@@ -188,7 +188,7 @@ func (s *session) rebuild(doc obj, views [][]byte) error {
 	}
 	for _, b := range []string{"hips", "head"} {
 		if _, ok := m.human[b]; !ok {
-			return errors.New("必須のボーンがありません: " + b)
+			return errors.New(T("必須のボーンがありません: ") + b)
 		}
 	}
 	if err := m.openForEdit(); err != nil {
@@ -197,7 +197,7 @@ func (s *session) rebuild(doc obj, views [][]byte) error {
 	_, a := old.meta()
 	_, b := m.meta()
 	if !slices.Equal(a, b) {
-		return errors.New("ライセンスの項目は変更できません")
+		return errors.New(T("ライセンスの項目は変更できません"))
 	}
 	p := old.getPose()
 	now := old.snapshot()
@@ -220,7 +220,7 @@ func (m *model) checkTree() error {
 	for i, x := range m.j.Nodes {
 		for _, c := range x.Children {
 			if c < 0 || c >= n || child[c] {
-				return fmt.Errorf("nodes/%d の children が正しくありません: %d", i, c)
+				return fmt.Errorf(T("nodes/%d の children が正しくありません: %d"), i, c)
 			}
 			child[c] = true
 		}
@@ -235,7 +235,7 @@ func (m *model) checkTree() error {
 		list = append(list, m.j.Nodes[list[i]].Children...)
 	}
 	if len(list) != n {
-		return errors.New("nodes の親子関係が循環しています")
+		return errors.New(T("nodes の親子関係が循環しています"))
 	}
 	return nil
 }
@@ -255,11 +255,11 @@ func (v *triple) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if len(a) != 3 {
-		return fmt.Errorf("[x, y, z] の 3 つの数で指定してください: %s", b)
+		return fmt.Errorf(T("[x, y, z] の 3 つの数で指定してください: %s"), b)
 	}
 	for _, x := range a {
 		if math.Abs(x) > maxNumber {
-			return fmt.Errorf("数が大きすぎます (%g まで): %s", maxNumber, b)
+			return fmt.Errorf(T("数が大きすぎます (%g まで): %s"), maxNumber, b)
 		}
 	}
 	copy(v[:], a)
@@ -275,7 +275,7 @@ func (v *triple) or(d vec3) vec3 {
 
 func inRange(name string, v, lo, hi float64) error {
 	if v < lo || v > hi {
-		return fmt.Errorf("%s は %g〜%g にしてください: %g", name, lo, hi, v)
+		return fmt.Errorf(T("%s は %g〜%g にしてください: %g"), name, lo, hi, v)
 	}
 	return nil
 }
@@ -283,7 +283,7 @@ func inRange(name string, v, lo, hi float64) error {
 func parseColor(s string) (c [3]float64, err error) {
 	n, err := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
 	if err != nil || len(s) != 7 || s[0] != '#' {
-		return c, errors.New(`色は "#rrggbb" で指定してください: ` + s)
+		return c, errors.New(T(`色は "#rrggbb" で指定してください: `) + s)
 	}
 	return [3]float64{float64(n>>16) / 255, float64(n>>8&255) / 255, float64(n&255) / 255}, nil
 }
@@ -298,10 +298,10 @@ func shorts(v vec3) []float64 { return []float64{short(v[0]), short(v[1]), short
 // 書き出し先を確かめる
 func writable(path string, overwrite bool, ext ...string) error {
 	if !slices.Contains(ext, strings.ToLower(filepath.Ext(path))) {
-		return fmt.Errorf("path は %s のファイルにしてください: %q", strings.Join(ext, " か "), path)
+		return fmt.Errorf(T("path は %s のファイルにしてください: %q"), strings.Join(ext, T(" か ")), path)
 	}
 	if _, err := os.Stat(path); err == nil && !overwrite {
-		return errors.New("すでにあるファイルです。上書きするなら overwrite を true にしてください: " + path)
+		return errors.New(T("すでにあるファイルです。上書きするなら overwrite を true にしてください: ") + path)
 	}
 	return nil
 }
@@ -316,7 +316,7 @@ func (s *session) boneNamed(name string) (int, error) {
 			names = append(names, b)
 		}
 	}
-	return 0, fmt.Errorf("ボーンがありません: %q (あるもの: %s)", name, strings.Join(names, " "))
+	return 0, fmt.Errorf(T("ボーンがありません: %q (あるもの: %s)"), name, strings.Join(names, " "))
 }
 
 // 番号か名前 (一部でもよい) に当てはまる材質
@@ -324,13 +324,13 @@ func (s *session) materialsFor(raw json.RawMessage) (out []int, err error) {
 	var i int
 	if json.Unmarshal(raw, &i) == nil && string(raw) != "null" {
 		if i < 0 || i >= len(s.m.materials) {
-			return nil, fmt.Errorf("material の番号は 0〜%d です: %d", len(s.m.materials)-1, i)
+			return nil, fmt.Errorf(T("material の番号は 0〜%d です: %d"), len(s.m.materials)-1, i)
 		}
 		return []int{i}, nil
 	}
 	var name string
 	if json.Unmarshal(raw, &name) != nil || name == "" {
-		return nil, errors.New("material を番号か名前で指定してください")
+		return nil, errors.New(T("material を番号か名前で指定してください"))
 	}
 	var names []string
 	for _, exact := range []bool{true, false} {
@@ -346,7 +346,7 @@ func (s *session) materialsFor(raw json.RawMessage) (out []int, err error) {
 			return out, nil
 		}
 	}
-	return nil, fmt.Errorf("材質がありません: %q (あるもの: %s)", name, strings.Join(names, ", "))
+	return nil, fmt.Errorf(T("材質がありません: %q (あるもの: %s)"), name, strings.Join(names, ", "))
 }
 
 func (s *session) materialNames(list []int) (out []string) {
@@ -394,7 +394,7 @@ func init() {
 		Discard bool
 	}) (any, error) {
 		if s.dirty && !p.Discard {
-			return nil, errors.New("未保存の変更があります。save するか、捨てるなら discard を true にしてください")
+			return nil, errors.New(T("未保存の変更があります。save するか、捨てるなら discard を true にしてください"))
 		}
 		l := load(p.Path, func(string) {})
 		if l.err == nil {
@@ -422,7 +422,7 @@ func init() {
 	add("undo", kindBase, `{steps?} — 変更を取り消す。まとめて実行した命令は 1 回分`, func(s *session, p *struct{ Steps *int }) (any, error) {
 		n := or(p.Steps, 1)
 		if n < 1 || n > len(s.undos) {
-			return nil, fmt.Errorf("取り消せるのは %d 回までです", len(s.undos))
+			return nil, fmt.Errorf(T("取り消せるのは %d 回までです"), len(s.undos))
 		}
 		at := len(s.undos) - n
 		s.rollback(s.undos[at])
@@ -455,25 +455,27 @@ func init() {
 					keys = append(keys, k)
 				}
 				slices.Sort(keys)
-				return obj{"keys": keys, "note": "大きいので項目名だけです。path で絞ってください"}, nil
+				return obj{"keys": keys, "note": T("大きいので項目名だけです。path で絞ってください")}, nil
 			}
-			return obj{"length": len(v.([]any)), "note": "大きいので件数だけです。path に番号を付けてください"}, nil
+			return obj{"length": len(v.([]any)), "note": T("大きいので件数だけです。path に番号を付けてください")}, nil
 		}
 		return v, nil
 	})
 
 	// 体型
 	add("body.set", kindEdit, `{values: {"頭": 1.2, "胸": 0.3}} — 体型を変える。項目と範囲は list の body`, func(s *session, p *struct{ Values map[string]float64 }) (any, error) {
+		values := map[string]float64{}
 		for k, v := range p.Values {
-			i := slices.IndexFunc(bodyParams, func(b bodyParam) bool { return b.name == k })
+			i := slices.IndexFunc(bodyParams, func(b bodyParam) bool { return b.called(k) })
 			if i < 0 {
-				return nil, errors.New("体型の項目がありません: " + k + " (list の body で確認できます)")
+				return nil, errors.New(T("体型の項目がありません: ") + k + T(" (list の body で確認できます)"))
 			}
 			if err := inRange(k, v, bodyParams[i].least(), 10); err != nil {
 				return nil, err
 			}
+			values[bodyParams[i].name] = v
 		}
-		s.m.setBodies(p.Values)
+		s.m.setBodies(values)
 		return s.bodyInfo(), nil
 	})
 	add("body.heads", kindEdit, `{heads} — 頭身を変える (1.8〜8.5)。頭・胴・手足の比率をまとめて動かす`, func(s *session, p *struct{ Heads float64 }) (any, error) {
@@ -531,14 +533,14 @@ func init() {
 			return nil, err
 		}
 		if len(list) > 1 {
-			return nil, fmt.Errorf("材質を 1 つに絞ってください: %s", strings.Join(s.materialNames(list), ", "))
+			return nil, fmt.Errorf(T("材質を 1 つに絞ってください: %s"), strings.Join(s.materialNames(list), ", "))
 		}
 		if err := writable(p.Path, p.Overwrite, ".png"); err != nil {
 			return nil, err
 		}
 		img := s.m.materials[list[0]].image
 		if img < 0 {
-			return nil, errors.New("テクスチャのない材質です")
+			return nil, errors.New(T("テクスチャのない材質です"))
 		}
 		x, err := s.pixels(img)
 		if err != nil {
@@ -559,7 +561,7 @@ func init() {
 		}
 		for k, v := range p.Expressions {
 			if _, ok := m.expr[k]; !ok {
-				return nil, fmt.Errorf("表情がありません: %q (あるもの: %s)", k, strings.Join(m.exprNames, " "))
+				return nil, fmt.Errorf(T("表情がありません: %q (あるもの: %s)"), k, strings.Join(m.exprNames, " "))
 			}
 			if err := inRange(k, v, 0, 1); err != nil {
 				return nil, err
@@ -570,7 +572,7 @@ func init() {
 		for k, v := range p.Morphs {
 			list := ids[k[strings.LastIndex(k, ".")+1:]]
 			if list == nil {
-				return nil, errors.New("モーフがありません: " + k + " (list の morphs で確認できます)")
+				return nil, errors.New(T("モーフがありません: ") + k + T(" (list の morphs で確認できます)"))
 			}
 			if err := inRange(k, v, 0, 1); err != nil {
 				return nil, err
@@ -583,11 +585,11 @@ func init() {
 	})
 	add("expression.save", kindEdit, `{name} — 今の顔を表情として登録する (同じ名前は上書き)。VRM に保存される`, func(s *session, p *struct{ Name string }) (any, error) {
 		if strings.TrimSpace(p.Name) == "" {
-			return nil, errors.New("name がありません")
+			return nil, errors.New(T("name がありません"))
 		}
 		b := s.m.currentBinds()
 		if len(b) == 0 {
-			return nil, errors.New("顔が無表情のままです。先に face.set で顔を作ってください")
+			return nil, errors.New(T("顔が無表情のままです。先に face.set で顔を作ってください"))
 		}
 		s.m.setExpression(p.Name, b)
 		clear(s.m.raw)
@@ -597,7 +599,7 @@ func init() {
 	})
 	add("expression.delete", kindEdit, `{name} — 表情を削除する`, func(s *session, p *struct{ Name string }) (any, error) {
 		if _, ok := s.m.expr[p.Name]; !ok {
-			return nil, errors.New("表情がありません: " + p.Name)
+			return nil, errors.New(T("表情がありません: ") + p.Name)
 		}
 		s.m.deleteExpression(p.Name)
 		return obj{"expressions": s.m.exprNames}, nil
@@ -622,7 +624,7 @@ func init() {
 		case p.Euler == nil && p.Axis != nil && p.Deg != nil && vec3(*p.Axis).len() > 1e-9:
 			s.m.rotate(p.Bone, vec3(*p.Axis), *p.Deg)
 		default:
-			return nil, errors.New("euler か、axis (0 以外) と deg の組のどちらかを指定してください")
+			return nil, errors.New(T("euler か、axis (0 以外) と deg の組のどちらかを指定してください"))
 		}
 		return s.boneInfo(p.Bone), nil
 	})
@@ -635,7 +637,7 @@ func init() {
 			return nil, err
 		}
 		if (p.To == nil) == (p.By == nil) {
-			return nil, errors.New("to か by のどちらかを指定してください")
+			return nil, errors.New(T("to か by のどちらかを指定してください"))
 		}
 		g := newGrab(s.m, p.Bone, or(p.Whole, true), Y)
 		to := p.To.or(g.from.add(p.By.or(vec3{})))
@@ -699,7 +701,7 @@ func init() {
 		edit, _ := s.m.meta()
 		for k, v := range p.Values {
 			if !slices.ContainsFunc(edit, func(f metaField) bool { return f.key == k }) {
-				return nil, errors.New("変更できない項目です: " + k)
+				return nil, errors.New(T("変更できない項目です: ") + k)
 			}
 			s.m.setMeta(k, v)
 		}
@@ -711,10 +713,10 @@ func init() {
 	}) (any, error) {
 		at := jsonPath(p.Path)
 		if len(at) == 0 || at[0] == "buffers" || at[0] == "bufferViews" {
-			return nil, fmt.Errorf("変更できない場所です: %q", p.Path)
+			return nil, fmt.Errorf(T("変更できない場所です: %q"), p.Path)
 		}
 		if p.Value == nil {
-			return nil, errors.New("value がありません")
+			return nil, errors.New(T("value がありません"))
 		}
 		var v any
 		d := json.NewDecoder(bytes.NewReader(p.Value))
@@ -732,7 +734,7 @@ func init() {
 		}
 		for _, x := range brokenRefs(doc, s.m.views) { // もとからある不備は問わない
 			if !slices.Contains(was, x) {
-				return nil, errors.New("参照先がありません: " + x)
+				return nil, errors.New(T("参照先がありません: ") + x)
 			}
 		}
 		return obj{"path": p.Path}, s.rebuild(doc, slices.Clone(s.m.views))
@@ -755,7 +757,7 @@ func lookIn(v any, path []string) (any, error) {
 			}
 		}
 		if next == nil {
-			return nil, errors.New("JSON にありません: " + strings.Join(path[:i+1], "/"))
+			return nil, errors.New(T("JSON にありません: ") + strings.Join(path[:i+1], "/"))
 		}
 		v = next
 	}
@@ -776,7 +778,7 @@ func putIn(doc obj, path []string, value any) error {
 		return nil
 	case []any:
 		if value == nil {
-			return errors.New("配列の要素は、番号がずれるので消せません")
+			return errors.New(T("配列の要素は、番号がずれるので消せません"))
 		}
 		if last == "-" { // 長さが変わるので、配列ごと入れ直す
 			return putIn(doc, path[:len(path)-1], append(slices.Clone(x), value))
@@ -786,7 +788,7 @@ func putIn(doc obj, path []string, value any) error {
 			return nil
 		}
 	}
-	return errors.New("JSON にありません: " + strings.Join(path, "/"))
+	return errors.New(T("JSON にありません: ") + strings.Join(path, "/"))
 }
 
 // 番号でほかの項目を指す場所。* は配列や項目のすべて
@@ -826,7 +828,7 @@ func brokenRefs(doc obj, views [][]byte) (out []string) {
 				out = append(out, at+" = "+x.String())
 			} else if r[1] == "bufferViews" && n < len(views) {
 				if _, _, err := image.DecodeConfig(bytes.NewReader(views[n])); err != nil {
-					out = append(out, at+" = "+x.String()+" (画像ではありません)")
+					out = append(out, at+" = "+x.String()+T(" (画像ではありません)"))
 				}
 			}
 		})
@@ -883,7 +885,7 @@ func (s *session) bodyInfo() obj {
 	changed := obj{}
 	for _, b := range bodyParams {
 		if v := s.m.bodyValue(b.name); v != b.plain {
-			changed[b.name] = short(v)
+			changed[T(b.name)] = short(v)
 		}
 	}
 	return obj{"heads": short(heads), "height": short(height), "changed": changed}
@@ -951,11 +953,11 @@ func (s *session) list(p *listParams) (any, error) {
 		}
 	case "body":
 		for _, b := range bodyParams {
-			put(b.name, obj{"name": b.name, "value": short(m.bodyValue(b.name)), "default": b.plain, "min": b.least(), "max": 10, "usual": []float64{b.lo, b.hi}})
+			put(b.name+" "+T(b.name), obj{"name": T(b.name), "value": short(m.bodyValue(b.name)), "default": b.plain, "min": b.least(), "max": 10, "usual": []float64{b.lo, b.hi}})
 		}
 	case "motions":
 		for _, x := range motions {
-			put(x.id+x.name, obj{"motion": x.id, "label": x.name, "seconds": x.seconds})
+			put(x.id+x.name+T(x.name), obj{"motion": x.id, "label": T(x.name), "seconds": x.seconds})
 		}
 	case "nodes":
 		for i, x := range m.j.Nodes {
@@ -972,7 +974,7 @@ func (s *session) list(p *listParams) (any, error) {
 		}
 		return obj{"editable": e, "license": l}, nil
 	default:
-		return nil, fmt.Errorf("what は bones materials expressions morphs body motions nodes meta のどれかです: %q", p.What)
+		return nil, fmt.Errorf(T("what は bones materials expressions morphs body motions nodes meta のどれかです: %q"), p.What)
 	}
 	return out, nil
 }
@@ -994,7 +996,7 @@ func (s *session) materialSet(p *materialParams) (any, error) {
 	set := func(field string, v ...float64) error {
 		for _, i := range list {
 			if !s.m.materials[i].mtoon && field != "color" && field != "cutoff" {
-				return errors.New("MToon ではないので " + field + " を変えられません: " + s.m.materials[i].name)
+				return errors.New(T("MToon ではないので ") + field + T(" を変えられません: ") + s.m.materials[i].name)
 			}
 			s.m.setMaterial(i, field, v...)
 		}
@@ -1086,12 +1088,26 @@ func (s *session) changeTextures(raw json.RawMessage, shade bool, f func(*pixels
 		changed = append(changed, mi)
 	}
 	if len(changed) == 0 {
-		return nil, errors.New("テクスチャのない材質です")
+		return nil, errors.New(T("テクスチャのない材質です"))
 	}
 	return obj{"materials": s.materialNames(changed)}, nil
 }
 
 // ---- 描画 ----
+
+func (s *session) gl() error {
+	if s.r != nil {
+		return nil
+	}
+	if err := initHiddenGL(); err != nil {
+		return err
+	}
+	r, err := newRenderer()
+	if err == nil {
+		s.r = r
+	}
+	return err
+}
 
 type renderParams struct {
 	Path        string
@@ -1130,11 +1146,11 @@ func (s *session) render(p *renderParams) (any, error) {
 		p.Size = []int{512, 768}
 	}
 	if len(p.Size) != 2 || min(p.Size[0], p.Size[1]) < 16 || p.Size[1] > 2048 || len(p.Az) > 8 || p.Size[0]*len(p.Az) > 4096 {
-		return nil, errors.New("size は [幅, 高さ] で、16 以上、高さ 2048 以下、並べた幅の合計 4096 以下にしてください。az は 8 つまでです")
+		return nil, errors.New(T("size は [幅, 高さ] で、16 以上、高さ 2048 以下、並べた幅の合計 4096 以下にしてください。az は 8 つまでです"))
 	}
 	style, ok := map[string]int{"": styleMToon, "mtoon": styleMToon, "texture": styleTexture, "sprite": styleSprite}[p.Style]
 	if !ok {
-		return nil, errors.New("style は mtoon / texture / sprite です: " + p.Style)
+		return nil, errors.New(T("style は mtoon / texture / sprite です: ") + p.Style)
 	}
 	back, solid := [3]float64{.58, .62, .66}, true
 	if b := or(p.Background, ""); b == "none" {
@@ -1193,15 +1209,8 @@ func (s *session) render(p *renderParams) (any, error) {
 	}
 	cam.target, cam.height = p.Target.or(cam.target), or(p.Height, cam.height)
 
-	if s.r == nil {
-		if err := initHiddenGL(); err != nil {
-			return nil, err
-		}
-		r, err := newRenderer()
-		if err != nil {
-			return nil, err
-		}
-		s.r = r
+	if err := s.gl(); err != nil {
+		return nil, err
 	}
 	var err error
 	if s.r.m != m {
@@ -1236,7 +1245,7 @@ func (s *session) render(p *renderParams) (any, error) {
 		}
 	}
 	if e := glGetError.call(); e != 0 {
-		return nil, fmt.Errorf("OpenGL エラー 0x%x", e)
+		return nil, fmt.Errorf(T("OpenGL エラー 0x%x"), e)
 	}
 	png, err := encodePNG(all.image())
 	if err != nil {
@@ -1262,7 +1271,7 @@ const scriptUsage = `台本 (JSON の命令) で VRM を編集する
 
 台本は {"op": 命令, ...} の配列か、それを並べたもの。例:
   [{"op": "body.heads", "heads": 5}, {"op": "material.set", "material": "HAIR", "color": "#ffc0d0"},
-   {"op": "render", "path": "check.png", "az": [0, 90]}]
+   {"op": "render", "path": "check.png", "az": [0, 90]}, {"op": "sprite", "out": "sheets", "preview": "check.gif"}]
 
 `
 
@@ -1274,7 +1283,7 @@ func splitScript(b []byte) (out []json.RawMessage, err error) {
 		if err := d.Decode(&x); err == io.EOF {
 			return out, nil
 		} else if err != nil {
-			return nil, fmt.Errorf("JSON として読めません: %w", err)
+			return nil, fmt.Errorf(T("JSON として読めません: %w"), err)
 		}
 		if x[0] != '[' {
 			out = append(out, x)
@@ -1306,16 +1315,16 @@ func runScript(args []string, in io.Reader, out io.Writer) error {
 		case !isModel && script == "" && (a == "-" || !strings.HasPrefix(a, "-")):
 			script = a
 		default:
-			return errors.New(scriptUsage + scriptRules + "\n\n" + commandHelp())
+			return errors.New(T(scriptUsage) + T(scriptRules) + "\n\n" + commandHelp())
 		}
 	}
 	if script == "" {
-		return errors.New(scriptUsage + scriptRules + "\n\n" + commandHelp())
+		return errors.New(T(scriptUsage) + T(scriptRules) + "\n\n" + commandHelp())
 	}
 	if output != "" {
 		a, e1 := os.Stat(input)
 		if b, e2 := os.Stat(output); e1 == nil && e2 == nil && os.SameFile(a, b) {
-			return errors.New("出力は入力と別のファイルにしてください: " + output)
+			return errors.New(T("出力は入力と別のファイルにしてください: ") + output)
 		}
 	}
 	s := &session{}
@@ -1360,7 +1369,7 @@ func runScript(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		if failed && output != "" {
-			return errors.New("失敗した命令があるので保存しませんでした: " + output)
+			return errors.New(T("失敗した命令があるので保存しませんでした: ") + output)
 		}
 	} else {
 		b, err := os.ReadFile(script)
@@ -1374,7 +1383,7 @@ func runScript(args []string, in io.Reader, out io.Writer) error {
 		for i, x := range list {
 			got, err := s.run([]json.RawMessage{x})
 			if err != nil {
-				return fmt.Errorf("%s の %d 番目: %w", script, i+1, err)
+				return fmt.Errorf(T("%s の %d 番目: %w"), script, i+1, err)
 			}
 			reply(out, obj{"ok": true, "result": got[0]})
 		}

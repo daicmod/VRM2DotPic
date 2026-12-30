@@ -43,7 +43,7 @@ func loadSettings(path string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	if c.ChibiHead < .2 || c.ChibiHead > 5 || c.ChibiBody < .1 || c.ChibiBody > 3 {
-		return errors.New(path + ": chibiHead は 0.2〜5、chibiBody は 0.1〜3 にしてください")
+		return errors.New(path + T(": chibiHead は 0.2〜5、chibiBody は 0.1〜3 にしてください"))
 	}
 	cfg = c
 	return nil
@@ -91,7 +91,7 @@ func iris(m *model) (out [2]vec3, err error) {
 	if !found {
 		for i, n := range []string{"rightEye", "leftEye"} {
 			if _, ok := m.bone(n); !ok {
-				return out, errors.New("瞳のマテリアル(名前に Iris を含む)も目のボーンも見つかりません")
+				return out, errors.New(T("瞳のマテリアル(名前に Iris を含む)も目のボーンも見つかりません"))
 			}
 			c[i] = m.posOf(n)
 		}
@@ -156,12 +156,12 @@ func (m *model) prefetch(img int, lap func(string)) {
 		var d decoded
 		defer func() {
 			if e := recover(); e != nil {
-				d.err = fmt.Errorf("画像が壊れています: %v", e)
+				d.err = fmt.Errorf(T("画像が壊れています: %v"), e)
 			}
 			ch <- d
 		}()
 		d.p, d.err = decodeImage(data)
-		lap("  画像の展開")
+		lap(T("  画像の展開"))
 	}()
 }
 
@@ -169,7 +169,7 @@ func (m *model) prefetch(img int, lap func(string)) {
 func load(path string, lap func(string)) (l loaded) {
 	defer func() {
 		if e := recover(); e != nil {
-			l.err = fmt.Errorf("処理できないモデルです: %v", e)
+			l.err = fmt.Errorf(T("処理できないモデルです: %v"), e)
 		}
 	}()
 	if l.m, l.err = loadModel(path); l.err != nil {
@@ -177,13 +177,13 @@ func load(path string, lap func(string)) (l loaded) {
 	}
 	for _, n := range []string{"hips", "head"} {
 		if _, ok := l.m.human[n]; !ok {
-			return loaded{nil, errors.New("必須のボーンがありません: " + n)}
+			return loaded{nil, errors.New(T("必須のボーンがありません: ") + n)}
 		}
 	}
 	for _, x := range l.m.materials {
 		l.m.prefetch(x.image, lap)
 	}
-	lap("  モデルの解析")
+	lap(T("  モデルの解析"))
 	return
 }
 
@@ -205,8 +205,10 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 			break
 		}
 	}
-	if err := os.MkdirAll(a.out, 0o755); err != nil {
-		return nil, err
+	if a.out != "" {
+		if err := os.MkdirAll(a.out, 0o755); err != nil {
+			return nil, err
+		}
 	}
 	ir, err := iris(m)
 	if err != nil {
@@ -344,7 +346,7 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 						}
 					}
 				}
-				lap(v + " " + mo.name + " の描画命令")
+				lap(v + " " + T(mo.name) + T(" の描画命令"))
 				for i, H := range a.Sizes {
 					data, slot, file, part, o := atlases[i].read(), at, sheets[H], 0, a
 					if a.Joined {
@@ -362,10 +364,10 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 							err = file.save(&o)
 						}
 						errs[slot] = err
-						lap(fmt.Sprintf("  仕上げ %s %s %d", v, mo.name, H))
+						lap(fmt.Sprintf(T("  仕上げ %s %s %d"), v, T(mo.name), H))
 					}()
 				}
-				lap(v + " " + mo.name + " の読み出し")
+				lap(v + " " + T(mo.name) + T(" の読み出し"))
 				return nil
 			}()
 			if err != nil {
@@ -374,7 +376,7 @@ func capture(r *renderer, m *model, a options, custom *pose, lap func(string)) (
 		}
 	}
 	if e := glGetError.call(); e != 0 {
-		return nil, fmt.Errorf("OpenGL エラー 0x%x", e)
+		return nil, fmt.Errorf(T("OpenGL エラー 0x%x"), e)
 	}
 	return func() ([]*sheetFile, error) {
 		wg.Wait()

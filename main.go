@@ -28,10 +28,11 @@ const usage = `VRM からドット絵のシートを作る
   カメラ  --elev 10 (見下ろす角度 0〜80)   --framing full / bust / face
   配置    --frames 8   --idle first / middle / none / only   --swap (縦横を入れ替え)
           --joined (全部の動きを 1 枚に)   --margin 0   --gap 0   --split (1 コマずつの PNG も)
+  GIF     --gif (動く GIF も。動きと向きごとに 1 つ)   --gif-scale 2 (拡大率 1〜8)   --gif-back "#ffffff" (背景。省略すると透明)
   連携    --json (Aseprite 形式)   --prefix 文字
   色      --colors 24   --palette 色.gpl (.hex .png も可)
   まとめ  --preset standard / rpgmaker / side / topdown / quarter / face / 自作.json
-  その他  --time (所要時間)`
+  その他  --time (所要時間)   --lang ja / en (表示する言語)`
 
 type args struct {
 	inputs []string
@@ -48,7 +49,7 @@ func parse(in []string) (a args, err error) {
 	for i, s := range in { // ほかの指定は、書いた順番によらずプリセットより優先する
 		if s == "--preset" {
 			if i+1 == len(in) {
-				return a, errors.New("--preset の名前がありません")
+				return a, errors.New(T("--preset の名前がありません"))
 			}
 			if a.sheetSpec, err = findPreset(in[i+1]); err != nil {
 				return a, err
@@ -58,7 +59,7 @@ func parse(in []string) (a args, err error) {
 	number := func(key, s string, to *int) error {
 		n, err := strconv.Atoi(s)
 		if err != nil {
-			return errors.New(key + " は整数で指定してください: " + s)
+			return errors.New(key + T(" は整数で指定してください: ") + s)
 		}
 		*to = n
 		return nil
@@ -77,13 +78,15 @@ func parse(in []string) (a args, err error) {
 			a.Joined, key = true, ""
 		case s == "--split":
 			a.Split, key = true, ""
+		case s == "--gif":
+			a.GIF, key = true, ""
 		case s == "--json":
 			a.JSON, key = true, ""
 		case strings.HasPrefix(s, "--"):
 			key = s
 		case key == "--variants":
 			if s != "normal" && s != "chibi" {
-				return a, errors.New("--variants は normal か chibi です: " + s)
+				return a, errors.New(T("--variants は normal か chibi です: ") + s)
 			}
 			a.variants = append(a.variants, s)
 		case key == "--sizes":
@@ -97,7 +100,7 @@ func parse(in []string) (a args, err error) {
 			key, cell = "", true
 		case key == "--elev":
 			if a.Elev, err = strconv.ParseFloat(s, 64); err != nil {
-				return a, errors.New("--elev は数で指定してください: " + s)
+				return a, errors.New(T("--elev は数で指定してください: ") + s)
 			}
 			key = ""
 		case key == "--framing":
@@ -110,15 +113,20 @@ func parse(in []string) (a args, err error) {
 			a.Prefix, key = s, ""
 		case key == "--preset":
 			key = ""
-		case key == "--margin", key == "--gap", key == "--frames":
-			to := map[string]*int{"--margin": &a.Margin, "--gap": &a.Gap, "--frames": &a.Frames}[key]
+		case key == "--gif-back":
+			if a.GIF, a.GIFBack, key = true, s, ""; s == "none" {
+				a.GIFBack = ""
+			}
+		case key == "--margin", key == "--gap", key == "--frames", key == "--gif-scale":
+			to := map[string]*int{"--margin": &a.Margin, "--gap": &a.Gap, "--frames": &a.Frames, "--gif-scale": &a.GIFScale}[key]
 			if err = number(key, s, to); err != nil {
 				return a, err
 			}
+			a.GIF = a.GIF || key == "--gif-scale"
 			key = ""
 		case key == "--colors":
 			if a.colors, err = strconv.Atoi(s); err != nil {
-				return a, errors.New("--colors は数で指定してください: " + s)
+				return a, errors.New(T("--colors は数で指定してください: ") + s)
 			}
 			key = ""
 		case key == "--motion":
@@ -128,7 +136,7 @@ func parse(in []string) (a args, err error) {
 			}
 			for _, x := range a.motions {
 				if x.id == mo.id {
-					return a, errors.New("同じ名前の動きが 2 つあります: " + mo.id)
+					return a, errors.New(T("同じ名前の動きが 2 つあります: ") + mo.id)
 				}
 			}
 			a.motions = append(a.motions, mo)
@@ -140,20 +148,20 @@ func parse(in []string) (a args, err error) {
 		case key == "--pose":
 			a.pose, key = s, ""
 		case key != "":
-			return a, errors.New("不明な指定です: " + key)
+			return a, errors.New(T("不明な指定です: ") + key)
 		default:
 			pos = append(pos, s)
 		}
 	}
 	if len(pos) < 2 {
-		return a, errors.New(usage)
+		return a, errors.New(T(usage))
 	}
 	if a.colors < 6 || a.colors > 64 {
-		return a, errors.New("色数は 6〜64 にしてください(固定色を 5 色使います)")
+		return a, errors.New(T("色数は 6〜64 にしてください(固定色を 5 色使います)"))
 	}
 	a.out = pos[len(pos)-1]
 	if st, e := os.Stat(a.out); strings.EqualFold(filepath.Ext(a.out), ".vrm") || e == nil && !st.IsDir() {
-		return a, errors.New("最後には出力先のフォルダを指定してください: " + a.out)
+		return a, errors.New(T("最後には出力先のフォルダを指定してください: ") + a.out)
 	}
 	if a.inputs, a.batch, err = expand(pos[:len(pos)-1]); err != nil {
 		return a, err
@@ -207,7 +215,7 @@ func expand(in []string) (files []string, batch bool, err error) {
 			}
 		}
 		if len(found) == 0 {
-			return nil, batch, errors.New("VRM が見つかりません: " + s)
+			return nil, batch, errors.New(T("VRM が見つかりません: ") + s)
 		}
 		for _, f := range found {
 			key, _ := filepath.Abs(f)
@@ -270,12 +278,12 @@ func run(a args) error {
 	if err := initHiddenGL(); err != nil {
 		return err
 	}
-	timer("")("OpenGL の準備")
+	timer("")(T("OpenGL の準備"))
 	r, err := newRenderer()
 	if err != nil {
 		return err
 	}
-	timer("")("シェーダー")
+	timer("")(T("シェーダー"))
 
 	var finish sync.WaitGroup
 	slots := make(chan bool, 3) // 仕上げ待ちが溜まり過ぎないように
@@ -299,7 +307,7 @@ func run(a args) error {
 			}
 			switch {
 			case a.batch && err != nil:
-				fmt.Fprintf(os.Stderr, "[%d/%d] 失敗 %s: %v\n", count, len(a.inputs), f, err)
+				fmt.Fprintf(os.Stderr, T("[%d/%d] 失敗 %s: %v\n"), count, len(a.inputs), f, err)
 			case a.batch:
 				fmt.Printf("[%d/%d] %s\n", count, len(a.inputs), dirs[i])
 			case err != nil:
@@ -314,9 +322,9 @@ func run(a args) error {
 	finish.Wait()
 	if a.batch {
 		t := time.Since(begin).Seconds()
-		fmt.Printf("%d 体中 %d 体完了 (%.1f 秒、1 体あたり %.2f 秒)\n", len(a.inputs), len(a.inputs)-failed, t, t/float64(len(a.inputs)))
+		fmt.Printf(T("%d 体中 %d 体完了 (%.1f 秒、1 体あたり %.2f 秒)\n"), len(a.inputs), len(a.inputs)-failed, t, t/float64(len(a.inputs)))
 	}
-	timer("")("完了")
+	timer("")(T("完了"))
 	if failed > 0 {
 		return errReported
 	}
@@ -329,7 +337,7 @@ var errReported = errors.New("失敗したモデルがあります") // 内容�
 func one(r *renderer, l loaded, a args, out string, lap func(string)) (wait func() ([]*sheetFile, error), err error) {
 	defer func() {
 		if e := recover(); e != nil { // おかしなデータで落ちても、残りのモデルは続ける
-			err = fmt.Errorf("処理できないモデルです: %v", e)
+			err = fmt.Errorf(T("処理できないモデルです: %v"), e)
 		}
 	}()
 	if l.err != nil {
@@ -350,19 +358,19 @@ func one(r *renderer, l loaded, a args, out string, lap func(string)) (wait func
 		i := strings.LastIndex(e, "=")
 		v, err := strconv.ParseFloat(e[i+1:], 64)
 		if i < 0 || err != nil {
-			return nil, errors.New("--expr は 名前=値 の形で指定してください: " + e)
+			return nil, errors.New(T("--expr は 名前=値 の形で指定してください: ") + e)
 		}
 		m.weights[e[:i]] = v
 	}
 	for k := range m.weights {
 		if _, ok := m.expr[k]; !ok {
-			return nil, errors.New("表情がありません: " + k)
+			return nil, errors.New(T("表情がありません: ") + k)
 		}
 	}
 	if err := r.setModel(m, false); err != nil {
 		return nil, err
 	}
-	lap("モデルの転送")
+	lap(T("モデルの転送"))
 	return capture(r, m, a.options, custom, lap)
 }
 
@@ -386,6 +394,11 @@ func runGUI(path string) error {
 
 func main() {
 	runtime.LockOSThread() // OpenGL は 1 つの OS スレッドからしか使えない
+	var err error
+	if os.Args, err = chooseLang(os.Args); err != nil && gui == "" {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if gui != "" {
 		path := ""
 		if len(os.Args) > 1 {
@@ -393,7 +406,7 @@ func main() {
 		}
 		if err := runGUI(path); err != nil {
 			win = &window{}
-			messageBox("起動できませんでした", err.Error(), 0x10)
+			messageBox(T("起動できませんでした"), err.Error(), 0x10)
 			os.Exit(1)
 		}
 		return

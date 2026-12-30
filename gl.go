@@ -88,7 +88,7 @@ func initGL(dc uintptr) error {
 		if a <= 3 || a == ^uintptr(0) { // 1.1 の関数は DLL から直接取る
 			q := ogl.NewProc(name)
 			if q.Find() != nil {
-				return errors.New("OpenGL 3.3 以上が必要です (" + name + " がありません)")
+				return errors.New(T("OpenGL 3.3 以上が必要です (") + name + T(" がありません)"))
 			}
 			a = q.Addr()
 		}
@@ -173,7 +173,7 @@ func newFBO(t texture, depth bool) (uint32, error) {
 		glFramebufferRender.call(fbo, 0x8D00, rbo, uintptr(r))
 	}
 	if s := glCheckFramebuffer.call(fbo); s != 0x8CD5 {
-		return 0, fmt.Errorf("描画先を作れません (0x%x)", s)
+		return 0, fmt.Errorf(T("描画先を作れません (0x%x)"), s)
 	}
 	return id, nil
 }
@@ -196,7 +196,7 @@ func newProgram(vert, frag string, attribs ...string) (*program, error) {
 		glGetShaderiv.call(s, 0x8B81, uintptr(unsafe.Pointer(&ok)))
 		if ok == 0 {
 			glGetShaderInfoLog.call(s, 2048, 0, uintptr(unsafe.Pointer(&log[0])))
-			return nil, errors.New("シェーダー: " + string(log))
+			return nil, errors.New(T("シェーダー: ") + string(log))
 		}
 		glAttachShader.call(uintptr(p.id), s)
 	}
@@ -208,7 +208,7 @@ func newProgram(vert, frag string, attribs ...string) (*program, error) {
 	var ok int32
 	glGetProgramiv.call(uintptr(p.id), 0x8B82, uintptr(unsafe.Pointer(&ok)))
 	if ok == 0 {
-		return nil, errors.New("シェーダーを結合できません")
+		return nil, errors.New(T("シェーダーを結合できません"))
 	}
 	return p, nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -27,6 +28,52 @@ func TestScreen(t *testing.T) {
 	}
 	testRender(t) // t.Run は別のスレッドで動くので使わない
 	testGUI(t, w)
+	testEnglish(t, w)
+}
+
+// 英語に切り替えて、どのタブにも日本語や、枠に入り切らない文字がないこと
+func testEnglish(t *testing.T, w *window) {
+	old, f := langFile, filepath.Join(t.TempDir(), "x", "language.txt")
+	langFile = func() string { return f }
+	defer func() { langFile, lang = old, "ja" }()
+	a, err := newApp(w)
+	must(t, err)
+	w.w, w.h, w.scale = 1320, 860, 1
+	r := &robot{t, a, newTexture(w.w, w.h, rgba8, rgbaFmt, ubyteT, nearest, nil)}
+	w.fbo, err = newFBO(r.t, false)
+	must(t, err)
+	a.u.seen = map[string][2]rect{}
+	a.open(sample)
+	a.tab = 5
+	r.shot("ja_pixel") // README の写真にも使う
+	r.click("m2")
+	r.click("menu9")
+	if b, _ := os.ReadFile(f); lang != "en" || string(b) != "en" {
+		t.Fatal("切り替わらない", lang, string(b))
+	}
+	r.shot("en_pixel")
+	a.spec.GIF, a.spec.GIFBack, a.detail, a.out = true, "#ffffff", true, t.TempDir()
+	for tab := 0; tab < 7; tab++ {
+		a.tab = tab
+		for _, y := range []float64{0, 1e9} {
+			for k := range a.u.scroll {
+				a.u.scroll[k] = y
+			}
+			a.u.short, a.u.drawn = map[string]bool{}, map[string]bool{}
+			r.shot(fmt.Sprintf("en_%d_%v", tab+1, y > 0))
+			for s := range a.u.short {
+				if s != a.out && !strings.Contains(s, "_") && !strings.Contains(s, "://") {
+					t.Error("入り切らない: ", tab, s)
+				}
+			}
+			for s := range a.u.drawn {
+				if isJapanese(s) {
+					t.Error("日本語が残っている: ", tab, s)
+				}
+			}
+		}
+	}
+	a.u.short, a.u.drawn = nil, nil
 }
 
 type robot struct {
@@ -432,6 +479,11 @@ func testGUI(t *testing.T, w *window) {
 	r.click("joined")
 	r.click("swap")
 	r.click("json")
+	r.click("gif")
+	r.typing("gifscale#", "3")
+	r.click("gifback color")
+	r.click("color GIF の背景色")
+	r.shot("9_gif")
 	r.typing("gap#", "2")
 	r.typing("elev#", "20")
 	r.typing("prefix", "")
@@ -449,13 +501,17 @@ func testGUI(t *testing.T, w *window) {
 	}
 	r.click("preset")
 	r.click("menu6")
-	if !reflect.DeepEqual(a.spec, want) || !slices.Equal(want.Dirs, []float64{90, 270, 22.5}) || want.Cell != [2]int{56, 60} || want.Gap != 2 || want.Elev != 20 || !want.Joined || !want.JSON {
+	if !reflect.DeepEqual(a.spec, want) || !slices.Equal(want.Dirs, []float64{90, 270, 22.5}) || want.Cell != [2]int{56, 60} || want.Gap != 2 || want.Elev != 20 || !want.Joined || !want.JSON ||
+		!want.GIF || want.GIFScale != 3 || want.GIFBack != "#ff8000" {
 		t.Error("プリセットの保存と読み込み", a.spec, want, asked)
 	}
 	r.click("optmotion jump")
 	r.click("shoot")
 	if len(a.sheets) != 4 || a.sheets[1].part != 1 || a.sheets[0].tex != a.sheets[1].tex || len(asked) > 0 {
 		t.Error("1 枚にまとめたシート", a.status, len(a.sheets), asked)
+	}
+	if g, _ := filepath.Glob(filepath.Join(a.out, "*_all_gif", "*.gif")); len(g) != 12 {
+		t.Error("GIF", g)
 	}
 	a.sheet = 1
 	r.shot("9_custom")

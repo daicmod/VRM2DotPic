@@ -25,21 +25,24 @@ const (
 
 // GUI とコマンドで共通の指定。プリセットの JSON もこの形
 type sheetSpec struct {
-	Sizes   []int     `json:"sizes"`   // 身長 px。上半身・顔では、写す範囲の高さ
-	Cell    [2]int    `json:"cell"`    // 1 コマの幅と高さ px。0 なら身長に合わせる
-	Dirs    []float64 `json:"dirs"`    // 向き (度) を並べる順に。0 = 正面、90 = 画面の右向き、180 = 後ろ
-	Elev    float64   `json:"elev"`    // カメラが見下ろす角度
-	Framing string    `json:"framing"` // full / bust / face
-	Frames  int       `json:"frames"`  // 動きのコマ数 (待機を除く)
-	Idle    string    `json:"idle"`    // 待機コマの位置。first / middle / none / only (動きなし)
-	Swap    bool      `json:"swap"`    // 横に向き、縦にコマを並べる
-	Joined  bool      `json:"joined"`  // すべての動きを 1 枚に
-	Margin  int       `json:"margin"`  // 外側の余白
-	Gap     int       `json:"gap"`     // コマの間
-	JSON    bool      `json:"json"`    // Aseprite 形式の JSON を添える
-	Split   bool      `json:"split"`   // 1 コマずつの PNG も書く
-	Palette string    `json:"palette"` // 色を固定するパレットのファイル
-	Prefix  string    `json:"prefix"`  // ファイル名の頭に付ける文字
+	Sizes    []int     `json:"sizes"`    // 身長 px。上半身・顔では、写す範囲の高さ
+	Cell     [2]int    `json:"cell"`     // 1 コマの幅と高さ px。0 なら身長に合わせる
+	Dirs     []float64 `json:"dirs"`     // 向き (度) を並べる順に。0 = 正面、90 = 画面の右向き、180 = 後ろ
+	Elev     float64   `json:"elev"`     // カメラが見下ろす角度
+	Framing  string    `json:"framing"`  // full / bust / face
+	Frames   int       `json:"frames"`   // 動きのコマ数 (待機を除く)
+	Idle     string    `json:"idle"`     // 待機コマの位置。first / middle / none / only (動きなし)
+	Swap     bool      `json:"swap"`     // 横に向き、縦にコマを並べる
+	Joined   bool      `json:"joined"`   // すべての動きを 1 枚に
+	Margin   int       `json:"margin"`   // 外側の余白
+	Gap      int       `json:"gap"`      // コマの間
+	JSON     bool      `json:"json"`     // Aseprite 形式の JSON を添える
+	Split    bool      `json:"split"`    // 1 コマずつの PNG も書く
+	GIF      bool      `json:"gif"`      // 動く GIF も書く
+	GIFScale int       `json:"gifScale"` // GIF の拡大率
+	GIFBack  string    `json:"gifBack"`  // GIF の背景 "#rrggbb"。空なら透明
+	Palette  string    `json:"palette"`  // 色を固定するパレットのファイル
+	Prefix   string    `json:"prefix"`   // ファイル名の頭に付ける文字
 }
 
 type preset struct {
@@ -48,7 +51,7 @@ type preset struct {
 }
 
 func standard() sheetSpec {
-	return sheetSpec{Sizes: []int{48, 64, 96}, Dirs: evenDirs(8), Elev: 10, Framing: "full", Frames: 8, Idle: "first"}
+	return sheetSpec{Sizes: []int{48, 64, 96}, Dirs: evenDirs(8), Elev: 10, Framing: "full", Frames: 8, Idle: "first", GIFScale: 2}
 }
 
 var presets = func() []preset {
@@ -88,7 +91,7 @@ func findPreset(s string) (sheetSpec, error) {
 		ids = append(ids, p.id)
 	}
 	if !strings.EqualFold(filepath.Ext(s), ".json") {
-		return sheetSpec{}, errors.New("プリセットは " + strings.Join(ids, " ") + " か、.json ファイルで指定してください: " + s)
+		return sheetSpec{}, errors.New(T("プリセットは ") + strings.Join(ids, " ") + T(" か、.json ファイルで指定してください: ") + s)
 	}
 	b, err := os.ReadFile(s)
 	if err != nil {
@@ -180,52 +183,55 @@ func (s sheetSpec) time(i int) float64 {
 func (s sheetSpec) check(motions int) (pal []rgb, err error) {
 	bad := func(f string, v ...any) ([]rgb, error) { return nil, fmt.Errorf(f, v...) }
 	if !slices.Contains([]string{"full", "bust", "face"}, s.Framing) {
-		return bad("写す範囲は full, bust, face から選んでください: %s", s.Framing)
+		return bad(T("写す範囲は full, bust, face から選んでください: %s"), s.Framing)
 	}
 	if !slices.Contains([]string{"first", "middle", "none", "only"}, s.Idle) {
-		return bad("待機コマは first, middle, none, only から選んでください: %s", s.Idle)
+		return bad(T("待機コマは first, middle, none, only から選んでください: %s"), s.Idle)
 	}
 	if s.Frames < 2 || s.Frames > 32 {
-		return bad("コマ数は 2〜32 にしてください: %d", s.Frames)
+		return bad(T("コマ数は 2〜32 にしてください: %d"), s.Frames)
 	}
 	if !(s.Elev >= 0 && s.Elev <= 80) {
-		return bad("カメラの角度は 0〜80 にしてください: %g", s.Elev)
+		return bad(T("カメラの角度は 0〜80 にしてください: %g"), s.Elev)
 	}
 	if s.Margin < 0 || s.Margin > 64 || s.Gap < 0 || s.Gap > 64 {
-		return bad("余白とすき間は 0〜64 にしてください")
+		return bad(T("余白とすき間は 0〜64 にしてください"))
 	}
 	if strings.ContainsAny(s.Prefix, `<>:"/\|?*`) {
-		return bad("ファイル名に使えない文字があります: %s", s.Prefix)
+		return bad(T("ファイル名に使えない文字があります: %s"), s.Prefix)
 	}
 	if len(s.Dirs) == 0 || len(s.Dirs) > maxDirs {
-		return bad("向きは 1〜%d 個にしてください", maxDirs)
+		return bad(T("向きは 1〜%d 個にしてください"), maxDirs)
 	}
 	for i, d := range s.Dirs {
 		if !(d >= 0 && d < 360) {
-			return bad("向きは 0 以上 360 未満にしてください: %g", d)
+			return bad(T("向きは 0 以上 360 未満にしてください: %g"), d)
 		}
 		if slices.Contains(s.Dirs[:i], d) {
-			return bad("同じ向きが 2 つあります: %s", dirName(d))
+			return bad(T("同じ向きが 2 つあります: %s"), dirName(d))
 		}
 	}
 	if s.Cell != [2]int{} && (min(s.Cell[0], s.Cell[1]) < 16 || max(s.Cell[0], s.Cell[1]) > maxCell) {
-		return bad("コマの大きさは 16〜%d にしてください: %dx%d", maxCell, s.Cell[0], s.Cell[1])
+		return bad(T("コマの大きさは 16〜%d にしてください: %dx%d"), maxCell, s.Cell[0], s.Cell[1])
 	}
 	if len(s.Sizes) == 0 {
-		return bad("身長を指定してください")
+		return bad(T("身長を指定してください"))
 	}
 	for _, H := range s.Sizes {
 		if H < 12 || H > 256 {
-			return bad("身長は 12〜256 にしてください: %d", H)
+			return bad(T("身長は 12〜256 にしてください: %d"), H)
 		}
 		cw, ch := s.cellFor(H)
 		if room := ch - s.base(H, ch) - 1; H > room {
-			return bad("身長 %d が高さ %d のコマに入りません (およそ %d まで)", H, ch, room)
+			return bad(T("身長 %d が高さ %d のコマに入りません (およそ %d まで)"), H, ch, room)
 		}
 		g := s.grid(H, max(1, motions))
 		if w, h := g.size(); w > maxSheet || h > maxSheet || cw*ch*len(g.steps)*len(g.dirs) > 32<<20 {
-			return bad("シートが大き過ぎます (%d x %d)。身長・コマ数・向き・動きを減らしてください", w, h)
+			return bad(T("シートが大き過ぎます (%d x %d)。身長・コマ数・向き・動きを減らしてください"), w, h)
 		}
+	}
+	if err := s.checkGIF(); err != nil {
+		return nil, err
 	}
 	if s.Palette != "" {
 		return loadPalette(s.Palette)
@@ -243,12 +249,12 @@ func parseSizes(in []string) (out []int, err error) {
 	for _, s := range in {
 		n, e := strconv.Atoi(s)
 		if e != nil || n < 12 || n > 256 {
-			return nil, errors.New("身長は 12〜256 の整数にしてください: " + s)
+			return nil, errors.New(T("身長は 12〜256 の整数にしてください: ") + s)
 		}
 		out = append(out, n)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("身長を指定してください")
+		return nil, errors.New(T("身長を指定してください"))
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
@@ -267,7 +273,7 @@ func parseCell(s string) (c [2]int, err error) {
 	w, e1 := strconv.Atoi(strings.TrimSpace(a))
 	h, e2 := strconv.Atoi(strings.TrimSpace(b))
 	if e1 != nil || e2 != nil || min(w, h) < 16 || max(w, h) > maxCell {
-		return c, fmt.Errorf("コマの大きさは 48x64 のように、16〜%d で指定してください: %s", maxCell, s)
+		return c, fmt.Errorf(T("コマの大きさは 48x64 のように、16〜%d で指定してください: %s"), maxCell, s)
 	}
 	return [2]int{w, h}, nil
 }
@@ -294,6 +300,9 @@ func dirName(d float64) string {
 
 func dirLabel(d float64) string {
 	if i := d / 45; i == math.Trunc(i) && i >= 0 && i < 8 {
+		if lang != "ja" {
+			return dirNames[int(i)][0]
+		}
 		return dirNames[int(i)][1]
 	}
 	return strconv.FormatFloat(d, 'f', -1, 64)
@@ -315,12 +324,12 @@ next:
 		}
 		d, e := strconv.ParseFloat(s, 64)
 		if e != nil || !(d >= 0 && d < 360) {
-			return nil, errors.New("向きは 1 2 4 8 16 か、down left right up downright などの名前、0〜359 の角度で指定してください: " + s)
+			return nil, errors.New(T("向きは 1 2 4 8 16 か、down left right up downright などの名前、0〜359 の角度で指定してください: ") + s)
 		}
 		out = append(out, d)
 	}
 	if len(out) == 0 || len(out) > maxDirs {
-		return nil, fmt.Errorf("向きは 1〜%d 個にしてください", maxDirs)
+		return nil, fmt.Errorf(T("向きは 1〜%d 個にしてください"), maxDirs)
 	}
 	return out, nil
 }
@@ -357,7 +366,7 @@ func loadPalette(path string) (out []rgb, err error) {
 		lines := strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n")
 		if ext == ".gpl" {
 			if strings.TrimSpace(lines[0]) != "GIMP Palette" {
-				return fail("GIMP のパレットではありません")
+				return fail(T("GIMP のパレットではありません"))
 			}
 			lines = lines[1:]
 		}
@@ -368,7 +377,7 @@ func loadPalette(path string) (out []rgb, err error) {
 			if ext == ".hex" {
 				n, e := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
 				if e != nil || len(strings.TrimPrefix(s, "#")) != 6 {
-					return fail("色を読めません: " + s)
+					return fail(T("色を読めません: ") + s)
 				}
 				add(rgb{uint8(n >> 16), uint8(n >> 8), uint8(n)})
 				continue
@@ -380,21 +389,21 @@ func loadPalette(path string) (out []rgb, err error) {
 			f := strings.Fields(s)
 			for i := range c {
 				if len(f) < 3 {
-					return fail("色を読めません: " + s)
+					return fail(T("色を読めません: ") + s)
 				}
 				n, e := strconv.ParseUint(f[i], 10, 8)
 				if e != nil {
-					return fail("色を読めません: " + s)
+					return fail(T("色を読めません: ") + s)
 				}
 				c[i] = uint8(n)
 			}
 			add(c)
 		}
 	default:
-		return fail("パレットは .gpl / .hex / .png で指定してください")
+		return fail(T("パレットは .gpl / .hex / .png で指定してください"))
 	}
 	if len(out) < 2 || len(out) > 256 {
-		return fail("パレットは 2〜256 色にしてください")
+		return fail(T("パレットは 2〜256 色にしてください"))
 	}
 	return out, nil
 }
@@ -458,6 +467,8 @@ func (g grid) play() (out []int) {
 type sheetFile struct {
 	grid
 	path    string
+	variant string
+	tall    int // 身長 px
 	motions []*motion
 	pivot   [2]int // 足元 (コマの中の位置)
 	im      *image.NRGBA
@@ -473,14 +484,18 @@ func newSheetFile(o *options, variant string, H int, motions []*motion) *sheetFi
 	case motions[0] != walk:
 		name += "_" + motions[0].id
 	}
-	f := &sheetFile{grid: o.grid(H, len(motions)), path: filepath.Join(o.out, name+"_sheet.png"), motions: motions}
+	f := &sheetFile{grid: o.grid(H, len(motions)), path: filepath.Join(o.out, name+"_sheet.png"), variant: variant, tall: H, motions: motions}
 	w, h := f.size()
 	f.im = image.NewNRGBA(image.Rect(0, 0, w, h))
 	f.left.Store(int32(len(motions)))
 	return f
 }
 
+// 出力先がなければ、画像を f.im に残すだけ
 func (f *sheetFile) save(o *options) error {
+	if o.out == "" {
+		return nil
+	}
 	b, err := encodePNG(f.im)
 	if err != nil {
 		return err
@@ -494,7 +509,12 @@ func (f *sheetFile) save(o *options) error {
 		}
 	}
 	if o.Split {
-		return f.saveFrames()
+		if err = f.saveFrames(); err != nil {
+			return err
+		}
+	}
+	if o.GIF {
+		return f.saveGIFs(&o.sheetSpec)
 	}
 	return nil
 }

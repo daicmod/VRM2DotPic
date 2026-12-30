@@ -203,7 +203,7 @@ type model struct {
 func loadModel(path string) (m *model, err error) {
 	defer func() { // 壊れたファイルの範囲外参照もエラーとして返す
 		if e := recover(); e != nil {
-			m, err = nil, fmt.Errorf("ファイルが壊れています: %v", e)
+			m, err = nil, fmt.Errorf(T("ファイルが壊れています: %v"), e)
 		}
 	}()
 	if m, err = openGLB(path); err != nil {
@@ -216,7 +216,7 @@ func loadModel(path string) (m *model, err error) {
 func (m *model) readAll() error {
 	m.v1 = m.j.Extensions.VRMC != nil
 	if !m.v1 && m.j.Extensions.VRM == nil {
-		return errors.New("VRM 拡張が見つかりません")
+		return errors.New(T("VRM 拡張が見つかりません"))
 	}
 	m.readNodes()
 	m.readExpressions()

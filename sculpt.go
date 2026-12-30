@@ -43,13 +43,13 @@ func flipX(v vec3) vec3 { v[0] = -v[0]; return v }
 func (s *session) weld(sel *selection, mirror bool) (*welded, error) {
 	m := s.m
 	if sel.Material == nil && sel.Bone == "" && sel.Sphere == nil && sel.Box == nil {
-		return nil, errors.New("select に material・bone・sphere・box のどれかを指定してください")
+		return nil, errors.New(T("select に material・bone・sphere・box のどれかを指定してください"))
 	}
 	if b := sel.Box; b != nil && (b.Min == nil || b.Max == nil) {
-		return nil, errors.New("box には min と max が必要です")
+		return nil, errors.New(T("box には min と max が必要です"))
 	}
 	if b := sel.Sphere; b != nil && (b.Center == nil || b.Radius <= 0) {
-		return nil, errors.New("sphere には center と 0 より大きい radius が必要です")
+		return nil, errors.New(T("sphere には center と 0 より大きい radius が必要です"))
 	}
 	var mats []int
 	if sel.Material != nil {
@@ -175,7 +175,7 @@ func (s *session) weld(sel *selection, mirror bool) (*welded, error) {
 		w.id, w.mat = append(w.id, id), append(w.mat, mat)
 	}
 	if !slices.ContainsFunc(w.pull[0], func(x float64) bool { return x > 0 }) {
-		return nil, errors.New("選んだ範囲に頂点がありません (list や render で位置を確かめてください)")
+		return nil, errors.New(T("選んだ範囲に頂点がありません (list や render で位置を確かめてください)"))
 	}
 	return w, nil
 }
@@ -239,16 +239,16 @@ func (s *session) meshEdit(p *meshParams) (any, error) {
 	turn := quat{0, 0, 0, 1}
 	switch {
 	case (p.Axis == nil) != (p.Deg == nil):
-		return nil, errors.New("回転には axis と deg の両方が必要です")
+		return nil, errors.New(T("回転には axis と deg の両方が必要です"))
 	case p.Axis != nil && vec3(*p.Axis).len() < 1e-9:
-		return nil, errors.New("axis は 0 以外の向きにしてください")
+		return nil, errors.New(T("axis は 0 以外の向きにしてください"))
 	case p.Axis != nil:
 		turn = axisAngle(vec3(*p.Axis), radians(*p.Deg))
 	case p.Move == nil && p.Scale == nil && p.Inflate == nil && p.Smooth == 0:
-		return nil, errors.New("move・scale・axis と deg・inflate・smooth のどれかを指定してください")
+		return nil, errors.New(T("move・scale・axis と deg・inflate・smooth のどれかを指定してください"))
 	}
 	if p.Smooth < 0 || p.Smooth > 50 {
-		return nil, errors.New("smooth は 1〜50 にしてください")
+		return nil, errors.New(T("smooth は 1〜50 にしてください"))
 	}
 	if err := errors.Join(inRange("inflate", or(p.Inflate, 0), -maxNumber, maxNumber), inRange("deg", or(p.Deg, 0), -maxNumber, maxNumber)); err != nil {
 		return nil, err
@@ -256,7 +256,7 @@ func (s *session) meshEdit(p *meshParams) (any, error) {
 	size := p.Scale.or(vec3{1, 1, 1})
 	for _, x := range size {
 		if x <= 0 {
-			return nil, errors.New("scale は 0 より大きくしてください")
+			return nil, errors.New(T("scale は 0 より大きくしてください"))
 		}
 	}
 	m := s.m
@@ -378,7 +378,7 @@ func (s *session) meshEdit(p *meshParams) (any, error) {
 		}
 	}
 	if len(moved) == 0 {
-		return nil, errors.New("動いた頂点がありません")
+		return nil, errors.New(T("動いた頂点がありません"))
 	}
 	result := w.summary(s)
 	if err := s.rebuild(out.doc, out.views); err != nil {

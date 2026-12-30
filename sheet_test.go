@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"image"
+	"image/color"
+	"image/gif"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,10 +34,17 @@ func TestSheetArguments(t *testing.T) {
 		t.Error("身長だけ変える", a.sheetSpec, err)
 	}
 	for _, s := range []string{"--sizes 300", "--sizes x", "--sizes 60 --cell 48", "--cell 8", "--cell 48x", "--dirs 400", "--dirs sideways", "--dirs up up", "--elev 90", "--elev NaN",
-		"--framing leg", "--idle last", "--frames 1", "--frames 33", "--margin -1", "--gap 99", "--prefix a/b", "--preset none", "--preset", "--palette none.gpl", "--sizes 256 --cell 512 --dirs 16 --frames 32", "--shape 3"} {
+		"--framing leg", "--idle last", "--frames 1", "--frames 33", "--margin -1", "--gap 99", "--prefix a/b", "--preset none", "--preset", "--palette none.gpl", "--sizes 256 --cell 512 --dirs 16 --frames 32", "--shape 3",
+		"--gif-scale 0", "--gif-scale 9", "--gif-scale x", "--gif-back red", "--gif --cell 512 --gif-scale 5"} {
 		if _, err := try(s); err == nil {
 			t.Error("エラーになるべき: ", s)
 		}
+	}
+	if a, err = try("--gif"); err != nil || !a.GIF || a.GIFScale != 2 || a.GIFBack != "" {
+		t.Error("GIF", a.sheetSpec, err)
+	}
+	if a, err = try("--gif-scale 4 --gif-back #102030"); err != nil || !a.GIF || a.GIFScale != 4 || a.GIFBack != "#102030" {
+		t.Error("GIF の指定", a.sheetSpec, err)
 	}
 	for _, p := range presets {
 		if _, err := p.spec.check(7); err != nil {
@@ -110,6 +120,63 @@ func TestGrid(t *testing.T) {
 	s.Frames, s.Idle = 2, "middle"
 	if g := s.grid(48, 1); !slices.Equal(g.steps, []int{0, -1, 1}) || !slices.Equal(g.play(), []int{0, 1, 2, 1}) || s.time(0) != .25 {
 		t.Error("ツクールの並び", g.steps, g.play())
+	}
+}
+
+func readGIF(t *testing.T, path string) *gif.GIF {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	must(t, err)
+	x, err := gif.DecodeAll(bytes.NewReader(b))
+	must(t, err)
+	return x
+}
+
+func TestGIFTiming(t *testing.T) {
+	for n := 1; n <= 62; n++ {
+		play := make([]int, n)
+		for i := range play {
+			play[i] = i
+		}
+		for _, sec := range []float64{.001, .3, .6, .9, 1.1, 2.4} {
+			cols, delay := gifTiming(play, sec)
+			sum := 0
+			for _, d := range delay {
+				if sum += d; d < 2 {
+					t.Fatal("短過ぎるコマ", n, sec, delay)
+				}
+			}
+			if len(cols) != len(delay) || cols[0] != 0 || !slices.IsSorted(cols) || sum != max(2, int(sec*100+.5)) {
+				t.Fatal("時間", n, sec, cols, delay)
+			}
+			if sec*100/float64(n) >= 3 && len(cols) != n {
+				t.Error("間引き過ぎ", n, sec, len(cols))
+			}
+		}
+	}
+}
+
+// 256 色のパレットでも、背景と合わせて 256 色に収める
+func TestGIFManyColors(t *testing.T) {
+	s := standard()
+	s.Cell, s.Dirs, s.Frames, s.Idle, s.GIF, s.GIFScale = [2]int{20, 20}, evenDirs(1), 2, "none", true, 1
+	f := &sheetFile{grid: s.grid(12, 1), motions: []*motion{walk}}
+	w, h := f.size()
+	f.im = image.NewNRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < 300; i++ {
+		set(f.im, i%20, i/20, rgb{uint8(i), uint8(i / 256 * 90), 40})
+	}
+	for _, back := range []string{"", "#ffffff"} {
+		s.GIFBack = back
+		p := filepath.Join(t.TempDir(), "a.gif")
+		must(t, f.saveGIF(p, 0, 0, .9, &s))
+		x := readGIF(t, p)
+		for i := 0; i < 300; i++ {
+			c, want := color.NRGBAModel.Convert(x.Image[0].At(i%20, i/20)).(color.NRGBA), f.im.NRGBAAt(i%20, i/20)
+			if c.A != 255 || max(int(c.R)-int(want.R), int(want.R)-int(c.R)) > 60 {
+				t.Fatal("色", i, c, want)
+			}
+		}
 	}
 }
 
@@ -205,6 +272,46 @@ func testSheets(t *testing.T, r *renderer) {
 	}
 	if p := js.Meta.Slices[0].Keys[0].Pivot; p.X != 32 || p.Y < 50 || p.Y > 62 {
 		t.Error("足元", p)
+	}
+	// GIF は、シートの同じコマを拡大したものになる
+	for _, back := range []string{"", "#ff00ff"} {
+		s = standard()
+		s.Sizes, s.Dirs, s.Frames, s.Joined, s.Gap, s.GIF, s.GIFScale, s.GIFBack = []int{48}, evenDirs(4), 4, true, 2, true, 3, back
+		g, o := shoot(s, walk, motions[2])
+		sheet := image1(g[0])
+		for mi, mo := range g[0].motions {
+			for d, az := range s.Dirs {
+				x := readGIF(t, filepath.Join(o.out, "chibi_48px_all_gif", mo.id+"_"+dirName(az)+".gif"))
+				sum := 0
+				for i, p := range x.Image {
+					sum += x.Delay[i]
+					want := cut(sheet, g[0].grid, mi, d, g[0].play()[i])
+					if p.Rect != image.Rect(0, 0, 64*3, 64*3) {
+						t.Fatal("GIF の大きさ", p.Rect)
+					}
+					for q := 0; q < 64*3*64*3; q++ {
+						c := color.NRGBAModel.Convert(p.At(q%192, q/192)).(color.NRGBA)
+						w := want[(q/192/3*64+q%192/3)*4:]
+						ok := c == color.NRGBA{w[0], w[1], w[2], 255}
+						if w[3] == 0 {
+							ok = back == "" && c.A == 0 || back != "" && c == color.NRGBA{255, 0, 255, 255}
+						}
+						if !ok {
+							t.Fatal("GIF の絵が違う", mo.id, dirName(az), i, q, c, w[:4])
+						}
+					}
+				}
+				if len(x.Image) != 4 || sum != int(mo.seconds*100+.5) || x.LoopCount != 0 {
+					t.Error("GIF の時間", mo.id, len(x.Image), x.Delay, x.LoopCount)
+				}
+			}
+		}
+	}
+	s = standard()
+	s.Sizes, s.Dirs, s.Idle, s.GIF = []int{48}, evenDirs(1), "only", true
+	_, o = shoot(s, walk)
+	if x := readGIF(t, filepath.Join(o.out, "chibi_48px_gif", "stand_down.gif")); len(x.Image) != 1 {
+		t.Error("待機だけの GIF", len(x.Image))
 	}
 	// 指定した色しか使わない
 	hex := filepath.Join(t.TempDir(), "p.hex")
