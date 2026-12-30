@@ -120,7 +120,7 @@ func runMCP(in io.Reader, out io.Writer) error {
 			if slices.Contains(mcpVersions, p.ProtocolVersion) {
 				v = p.ProtocolVersion
 			}
-			return answer(obj{"protocolVersion": v, "capabilities": obj{"tools": obj{}}, "serverInfo": obj{"name": "vrmdot", "version": "1.1.0"},
+			return answer(obj{"protocolVersion": v, "capabilities": obj{"tools": obj{}}, "serverInfo": obj{"name": "vrmdot", "version": "0.0.2"},
 				"instructions": "VRM (3D アバター) を編集する。vrm_open → vrm_inspect で名前や位置を調べる → vrm_edit → vrm_render で見て確かめる → vrm_save (別名で) の順に使う。"})
 		case "ping":
 			return answer(obj{})
