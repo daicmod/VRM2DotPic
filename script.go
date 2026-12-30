@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"math"
 	"os"
@@ -105,7 +106,8 @@ func (s *session) rollback(c checkpoint) {
 	}
 }
 
-// 命令を順に実行する。途中で失敗したら、モデルを始めの状態に戻す
+// 命令を順に実行する。途中で失敗したら、モデルを始めの状態に戻す。
+// 途中で別のモデルを開いたら、取り消しで戻る先はそのモデルを開いた直後になる
 func (s *session) run(list []json.RawMessage, kinds ...int) (out []any, err error) {
 	before, was := s.checkpoint(), *s
 	fail := func(i int, name string, err error) ([]any, error) {
@@ -116,7 +118,7 @@ func (s *session) run(list []json.RawMessage, kinds ...int) (out []any, err erro
 		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	edited := false
+	start, edited := before, false
 	for i, raw := range list {
 		var p map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -137,12 +139,15 @@ func (s *session) run(list []json.RawMessage, kinds ...int) (out []any, err erro
 		if err != nil {
 			return fail(i, name, err)
 		}
-		edited = edited || c.kind == kindEdit
+		if c.name == "open" {
+			start, edited = s.checkpoint(), false
+		} else if c.kind == kindEdit {
+			s.dirty, edited = true, true
+		}
 		out = append(out, result)
 	}
-	if edited && before.m != nil {
-		s.dirty = true
-		s.undos = append(slices.Clone(s.undos), before)
+	if edited {
+		s.undos = append(slices.Clone(s.undos), start)
 		if len(s.undos) > maxUndo {
 			s.undos = s.undos[1:]
 		}
@@ -159,7 +164,12 @@ func (s *session) call(c command, params []byte) (out any, err error) {
 	if s.m == nil && c.name != "open" {
 		return nil, errors.New("先に open で VRM を開いてください")
 	}
-	return c.run(s, params)
+	if out, err = c.run(s, params); err == nil {
+		if _, e := json.Marshal(out); e != nil { // 桁あふれなど。空の返事にしない
+			return nil, fmt.Errorf("結果を表せません: %w", e)
+		}
+	}
+	return
 }
 
 // JSON と views からモデルを作り直す。体型・表情・ポーズなどは引き継ぐ
@@ -237,6 +247,8 @@ type none struct{}
 // 長さの違う配列を黙って受け付けないための vec3
 type triple vec3
 
+const maxNumber = 1e6 // 座標や角度として受け付ける大きさ
+
 func (v *triple) UnmarshalJSON(b []byte) error {
 	var a []float64
 	if err := json.Unmarshal(b, &a); err != nil {
@@ -244,6 +256,11 @@ func (v *triple) UnmarshalJSON(b []byte) error {
 	}
 	if len(a) != 3 {
 		return fmt.Errorf("[x, y, z] の 3 つの数で指定してください: %s", b)
+	}
+	for _, x := range a {
+		if math.Abs(x) > maxNumber {
+			return fmt.Errorf("数が大きすぎます (%g まで): %s", maxNumber, b)
+		}
 	}
 	copy(v[:], a)
 	return nil
@@ -477,7 +494,7 @@ func init() {
 
 	// 頂点
 	add("mesh.edit", kindEdit, `{select, move?: [x,y,z], scale?: [x,y,z], axis?: [x,y,z], deg?, center?: [x,y,z], inflate?, smooth?, mirror?} — 頂点を直接動かす。
-    select は {material?, bone?, sphere?: {center, radius, hard?}, box?: {min, max}} のすべてに当てはまる頂点。sphere は中心ほど強く効く (hard: true で一律)。
+    select は {material?, bone?, sphere?: {center, radius, hard?}, box?: {min, max}} のすべてに当てはまる頂点。bone が head なら目と顎も含む。sphere は中心ほど強く効く (hard: true で一律)。
     位置は render で見えている今のポーズでの座標。順に scale・axis と deg の回転 (center が中心。省略すると選んだ範囲の中心)・move・inflate (外側へ膨らむ m)・smooth (ならす回数 1〜50) を行う。mirror: true で左右対称にも行う`, (*session).meshEdit)
 
 	// 材質
@@ -596,6 +613,9 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		if err := inRange("deg", or(p.Deg, 0), -maxNumber, maxNumber); err != nil {
+			return nil, err
+		}
 		switch {
 		case p.Euler != nil && p.Axis == nil && p.Deg == nil:
 			s.m.setRelQ(i, eulerQ(vec3(*p.Euler)))
@@ -706,8 +726,14 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		was := brokenRefs(doc, s.m.views)
 		if err := putIn(doc, at, v); err != nil {
 			return nil, err
+		}
+		for _, x := range brokenRefs(doc, s.m.views) { // もとからある不備は問わない
+			if !slices.Contains(was, x) {
+				return nil, errors.New("参照先がありません: " + x)
+			}
 		}
 		return obj{"path": p.Path}, s.rebuild(doc, slices.Clone(s.m.views))
 	})
@@ -761,6 +787,76 @@ func putIn(doc obj, path []string, value any) error {
 		}
 	}
 	return errors.New("JSON にありません: " + strings.Join(path, "/"))
+}
+
+// 番号でほかの項目を指す場所。* は配列や項目のすべて
+var refs = [][2]string{
+	{"textures/*/source", "images"}, {"textures/*/sampler", "samplers"}, {"images/*/bufferView", "bufferViews"},
+	{"materials/*/pbrMetallicRoughness/*/index", "textures"}, {"materials/*/*/index", "textures"},
+	{"materials/*/extensions/VRMC_materials_mtoon/*/index", "textures"},
+	{"meshes/*/primitives/*/material", "materials"}, {"meshes/*/primitives/*/indices", "accessors"},
+	{"nodes/*/mesh", "meshes"}, {"nodes/*/skin", "skins"}, {"skins/*/joints/*", "nodes"}, {"skins/*/skeleton", "nodes"},
+	{"extensions/VRM/materialProperties/*/textureProperties/*", "textures"},
+	{"extensions/VRM/humanoid/humanBones/*/node", "nodes"},
+	{"extensions/VRM/blendShapeMaster/blendShapeGroups/*/binds/*/mesh", "meshes"},
+	{"extensions/VRM/secondaryAnimation/boneGroups/*/bones/*", "nodes"},
+	{"extensions/VRM/secondaryAnimation/boneGroups/*/colliderGroups/*", "extensions/VRM/secondaryAnimation/colliderGroups"},
+	{"extensions/VRM/secondaryAnimation/colliderGroups/*/node", "nodes"},
+	{"extensions/VRMC_vrm/humanoid/humanBones/*/node", "nodes"},
+	{"extensions/VRMC_vrm/expressions/*/*/morphTargetBinds/*/node", "nodes"},
+	{"extensions/VRMC_springBone/colliders/*/node", "nodes"},
+	{"extensions/VRMC_springBone/springs/*/joints/*/node", "nodes"},
+}
+
+// 指す先がない番号と、画像として読めない画像の一覧。このまま保存すると開けないファイルになる
+func brokenRefs(doc obj, views [][]byte) (out []string) {
+	for _, r := range refs {
+		to, _ := lookIn(doc, jsonPath(r[1]))
+		list, _ := to.([]any)
+		eachAt(doc, jsonPath(r[0]), "", func(at string, v any) {
+			x, ok := v.(json.Number)
+			if !ok {
+				return
+			}
+			n, err := strconv.Atoi(x.String())
+			if n == -1 && strings.HasPrefix(at, "extensions/VRM/") { // VRM 0.x では「なし」
+				return
+			}
+			if err != nil || n < 0 || n >= len(list) {
+				out = append(out, at+" = "+x.String())
+			} else if r[1] == "bufferViews" && n < len(views) {
+				if _, _, err := image.DecodeConfig(bytes.NewReader(views[n])); err != nil {
+					out = append(out, at+" = "+x.String()+" (画像ではありません)")
+				}
+			}
+		})
+	}
+	return
+}
+
+func eachAt(v any, path []string, at string, f func(at string, v any)) {
+	if len(path) == 0 {
+		f(strings.TrimPrefix(at, "/"), v)
+		return
+	}
+	switch x := v.(type) {
+	case obj:
+		if path[0] != "*" {
+			if y, ok := x[path[0]]; ok {
+				eachAt(y, path[1:], at+"/"+path[0], f)
+			}
+			return
+		}
+		for k, y := range x {
+			eachAt(y, path[1:], at+"/"+k, f)
+		}
+	case []any:
+		if path[0] == "*" {
+			for i, y := range x {
+				eachAt(y, path[1:], at+"/"+strconv.Itoa(i), f)
+			}
+		}
+	}
 }
 
 // ---- 調べる ----

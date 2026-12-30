@@ -198,6 +198,136 @@ func TestScriptErrorsChangeNothing(t *testing.T) {
 	})
 }
 
+// 頭を動かすと瞳も付いてくる (目は別のボーンなので、以前は置き去りになった)
+func TestHeadEditMovesEyes(t *testing.T) {
+	both(t, func(t *testing.T, path string) {
+		s, do := editing(t, path)
+		eye := func(b string) vec3 {
+			var c vec3
+			copy(c[:], do(`{"op":"mesh.measure","select":{"bone":"` + b + `"}}`)[0].(obj)["center"].([]float64))
+			return c
+		}
+		l, r := eye("leftEye"), eye("rightEye")
+		do(`{"op":"mesh.edit","select":{"bone":"head"},"move":[0,0.03,0.03]}`)
+		for b, was := range map[string]vec3{"leftEye": l, "rightEye": r} {
+			if d := eye(b).sub(was).sub(vec3{0, .03, .03}).len(); d > 3e-4 {
+				t.Error(b, "が頭と一緒に動かない", d)
+			}
+		}
+		do(`{"op":"undo"}`)
+		// 目だけを選んだときは、反対の目も頭も動かさない
+		head := s.m.posOf("head")
+		do(`{"op":"mesh.edit","select":{"bone":"leftEye"},"move":[0,0,0.01]}`)
+		if eye("rightEye") != r || s.m.posOf("head") != head {
+			t.Error("左目以外も動いた")
+		}
+	})
+}
+
+// 1 行にまとめても、未保存の印と取り消しの記録は 1 つずつ実行したときと同じになる
+func TestScriptBookkeeping(t *testing.T) {
+	both(t, func(t *testing.T, path string) {
+		dir := filepath.ToSlash(t.TempDir())
+		src, _ := json.Marshal(path)
+		opening := `{"op":"open","path":` + string(src) + `}`
+		s := &session{}
+		do := func(script string) {
+			t.Helper()
+			_, err := s.do(script)
+			must(t, err)
+		}
+		state := func(name string, dirty bool, undos int) {
+			t.Helper()
+			if s.dirty != dirty || len(s.undos) != undos {
+				t.Errorf("%s: 未保存 %v 取り消し %d", name, s.dirty, len(s.undos))
+			}
+		}
+		// 開いてすぐ編集
+		do(`[` + opening + `,{"op":"body.set","values":{"頭":1.5}}]`)
+		state("開く+編集", true, 1)
+		if _, err := s.do(opening); err == nil {
+			t.Error("未保存の変更を黙って捨てた")
+		}
+		// 編集して保存、そのあとの編集
+		do(`[{"op":"body.set","values":{"頭":1.4}},{"op":"save","path":"` + dir + `/a.vrm"}]`)
+		state("編集+保存", false, 2)
+		do(`[{"op":"save","path":"` + dir + `/b.vrm"},{"op":"body.set","values":{"頭":1.3}}]`)
+		state("保存+編集", true, 3)
+		// 同じ行で編集してから開くのも、捨てることになる
+		m := s.m
+		if _, err := s.do(`[{"op":"save","path":"` + dir + `/c.vrm"},{"op":"body.reset"},` + opening + `]`); err == nil || s.m != m {
+			t.Error("同じ行の編集を黙って捨てた")
+		}
+		state("失敗したあと", true, 3)
+		// 別のモデルを開いて編集したら、取り消しはそのモデルの中で行う
+		do(`[{"op":"open","path":"` + dir + `/a.vrm","discard":true},{"op":"body.set","values":{"頭":1.2}}]`)
+		state("別のモデル", true, 1)
+		do(`{"op":"undo"}`)
+		if s.m.path != dir+"/a.vrm" || s.m.bodyValue("頭") != 1 {
+			t.Error("前のモデルに戻った", s.m.path, s.m.bodyValue("頭"))
+		}
+		do(`[{"op":"open","path":"` + dir + `/b.vrm","discard":true},{"op":"info"}]`)
+		state("開くだけ", false, 0)
+	})
+}
+
+// 保存すると開けなくなる JSON は受け付けない
+func TestJSONSetRefs(t *testing.T) {
+	both(t, func(t *testing.T, path string) {
+		s, do := editing(t, path)
+		if x := brokenRefs(s.m.doc, s.m.views); x != nil {
+			t.Fatal("正しいモデルなのに:", x)
+		}
+		bad := []string{`"textures/0/source","value":999`, `"textures/0/source","value":-1`, `"images/0/bufferView","value":9999`, `"images/0/bufferView","value":` + s.plainView(t),
+			`"textures/-","value":{"source":999}`, `"materials/0/pbrMetallicRoughness/baseColorTexture/index","value":999`, `"images","value":[]`}
+		if !s.m.v1 {
+			bad = append(bad, `"extensions/VRM/materialProperties/0/textureProperties/_MainTex","value":999`, `"extensions/VRM/secondaryAnimation/boneGroups/0/bones/0","value":9999`)
+		}
+		for _, x := range bad {
+			if _, err := s.do(`{"op":"json.set","path":` + x + `}`); err == nil {
+				t.Error("エラーになるべき:", x)
+			}
+		}
+		if s.dirty || len(s.undos) != 0 {
+			t.Error("変更が残った")
+		}
+		do(`{"op":"json.set","path":"textures/0/source","value":1}`)
+		resave(t, s.m)
+		// もとから不備のあるモデルでも、ほかの場所は直せる
+		digObj(s.m.doc, "textures", 0)["sampler"] = json.Number("999")
+		s.m.js = writeDoc(s.m.doc)
+		do(`{"op":"json.set","path":"asset/generator","value":"x"}`)
+	})
+}
+
+// 画像ではない bufferView の番号
+func (s *session) plainView(t *testing.T) string {
+	b, err := json.Marshal(s.m.j.Accessors[0].BufferView)
+	must(t, err)
+	return string(b)
+}
+
+// 極端な数は、空の返事や壊れたモデルにせずエラーにする
+func TestHugeNumbers(t *testing.T) {
+	both(t, func(t *testing.T, path string) {
+		s, _ := editing(t, path)
+		for _, bad := range []string{`"pose.move","bone":"leftHand","to":[1e200,0,0]`, `"pose.move","bone":"leftHand","by":[0,-1e30,0]`, `"pose.rotate","bone":"head","axis":[0,0,1],"deg":1e300`,
+			`"pose.rotate","bone":"head","euler":[1e300,0,0]`, `"mesh.edit","select":{"bone":"head"},"move":[1e30,0,0]`, `"mesh.edit","select":{"bone":"head"},"inflate":1e30`} {
+			if _, err := s.do(`{"op":` + bad + `}`); err == nil {
+				t.Error("エラーになるべき:", bad)
+			}
+		}
+		if s.dirty {
+			t.Error("変更が残った")
+		}
+		// JSON にできない結果は、どの命令でもエラーになる
+		inf := command{"x", kindView, "", func(*session, []byte) (any, error) { return obj{"v": math.Inf(1)}, nil }}
+		if _, err := s.call(inf, nil); err == nil {
+			t.Error("表せない結果を返した")
+		}
+	})
+}
+
 func TestScriptFile(t *testing.T) {
 	if _, err := os.Stat(sample); err != nil {
 		t.Skip("見本モデルがありません")

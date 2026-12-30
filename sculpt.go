@@ -78,6 +78,10 @@ func (s *session) weld(sel *selection, mirror bool) (*welded, error) {
 			owner[i] = owner[m.parent[i]]
 		}
 	}
+	// 頭には目と顎も付いてくる。目は別のボーンなので、含めないと瞳だけが元の場所に残る
+	belongs := func(o, b string) bool {
+		return b == "" || o == b || b == "head" && (o == "leftEye" || o == "rightEye" || o == "jaw")
+	}
 	strength := func(p vec3) float64 {
 		if b := sel.Box; b != nil {
 			for i := range p {
@@ -134,7 +138,7 @@ func (s *session) weld(sel *selection, mirror bool) (*welded, error) {
 					}
 				}
 				for f, b := range bones {
-					if b == "" || owner[m.jointNode(g, j)] == b {
+					if belongs(owner[m.jointNode(g, j)], b) {
 						held[f] += x
 					}
 				}
@@ -245,6 +249,9 @@ func (s *session) meshEdit(p *meshParams) (any, error) {
 	}
 	if p.Smooth < 0 || p.Smooth > 50 {
 		return nil, errors.New("smooth は 1〜50 にしてください")
+	}
+	if err := errors.Join(inRange("inflate", or(p.Inflate, 0), -maxNumber, maxNumber), inRange("deg", or(p.Deg, 0), -maxNumber, maxNumber)); err != nil {
+		return nil, err
 	}
 	size := p.Scale.or(vec3{1, 1, 1})
 	for _, x := range size {
