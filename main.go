@@ -18,6 +18,8 @@ const usage = `VRM からドット絵のシートを作る
 
   vrmdot model.vrm out              1 体。out にシートを保存
   vrmdot a.vrm b.vrm フォルダ out   一括。out\モデル名 にそれぞれ保存 (*.vrm も可)
+  vrmdot script --help              台本 (JSON) でモデルを編集する
+  vrmdot mcp                        AI エージェント用の MCP サーバー
 
   内容    --variants normal chibi   --motion walk run jump wave idle bow cheer 踊り.vrma
           --expr 名前=値   --pose pose.json   --config 設定.json   --no-eyes
@@ -392,6 +394,19 @@ func main() {
 		if err := runGUI(path); err != nil {
 			win = &window{}
 			messageBox("起動できませんでした", err.Error(), 0x10)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "script" || os.Args[1] == "mcp") {
+		err := error(nil)
+		if os.Args[1] == "mcp" {
+			err = runMCP(os.Stdin, os.Stdout)
+		} else {
+			err = runScript(os.Args[2:], os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return

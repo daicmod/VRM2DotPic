@@ -810,6 +810,10 @@ func loadBVH(path string) (*clip, error) {
 	return c, nil
 }
 
+func newModel(path string) *model {
+	return &model{path: path, decoding: map[int]chan decoded{}, human: map[string]int{}, names: map[string]int{}, expr: map[string]expression{}, weights: map[string]float64{}}
+}
+
 // GLB を開き、JSON とバッファを読めるようにする
 func openGLB(path string) (*model, error) {
 	data, err := os.ReadFile(path)
@@ -819,7 +823,7 @@ func openGLB(path string) (*model, error) {
 	if len(data) < 20 || string(data[:4]) != "glTF" || binary.LittleEndian.Uint32(data[4:]) != 2 {
 		return nil, errors.New("GLB 形式 (VRM / VRMA) のファイルではありません")
 	}
-	m := &model{path: path, decoding: map[int]chan decoded{}, human: map[string]int{}, names: map[string]int{}, expr: map[string]expression{}, weights: map[string]float64{}}
+	m := newModel(path)
 	var blob []byte
 	for at := 12; at+8 <= len(data); {
 		n, kind := int(binary.LittleEndian.Uint32(data[at:])), binary.LittleEndian.Uint32(data[at+4:])

@@ -209,15 +209,20 @@ func loadModel(path string) (m *model, err error) {
 	if m, err = openGLB(path); err != nil {
 		return nil, err
 	}
+	return m, m.readAll()
+}
+
+// JSON (j) とバッファ (views) から、骨・表情・材質・頂点を読む
+func (m *model) readAll() error {
 	m.v1 = m.j.Extensions.VRMC != nil
 	if !m.v1 && m.j.Extensions.VRM == nil {
-		return nil, errors.New("VRM 拡張が見つかりません")
+		return errors.New("VRM 拡張が見つかりません")
 	}
 	m.readNodes()
 	m.readExpressions()
 	m.readMaterials()
 	m.readMeshes()
-	return m, nil
+	return nil
 }
 
 func (m *model) readNodes() {
